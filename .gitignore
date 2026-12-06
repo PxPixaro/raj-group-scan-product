@@ -1,0 +1,3 @@
+_deps/
+node_modules/
+*.onnx.bak

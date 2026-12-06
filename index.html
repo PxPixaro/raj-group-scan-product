@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0a4fa8">
+<title>RAJ GROUP SCAN PRODUCT</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="assets/icons/icon-192.png">
+<link rel="apple-touch-icon" href="assets/icons/icon-192.png">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<div id="app">
+<header class="top">
+  <img src="assets/raj-group-logo.png" alt="RAJ GROUP">
+  <div><h1>RAJ GROUP<br>SCAN PRODUCT</h1><small>AI Powered Inventory Counting System</small></div>
+  <button class="back hidden" id="btnBack">&larr; Home</button>
+</header>
+<main>
+<!-- HOME -->
+<section class="view on" id="v-home">
+  <button class="bigscan" id="btnScan"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><circle cx="12" cy="12" r="3.5"/></svg>SCAN PRODUCT</button>
+  <div class="row" style="margin-top:10px"><button class="btn alt" style="flex:1" id="btnUpload">Upload Photo</button></div>
+  <input type="file" id="fileUpload" accept="image/*" class="hidden">
+  <div class="warn hidden" id="homeWarn"></div>
+  <div class="grid">
+    <button class="tile num" data-go="session"><span>Current Inventory Session</span><b id="homeSessQty">0</b><span id="homeSessSub">No open session</span></button>
+    <button class="tile" data-go="history"><b>Scan History</b><span>Sessions &amp; confirmed scans</span></button>
+    <button class="tile num" data-go="master"><span>Product Master</span><b id="homeMasterCount">0</b><span>mapped products</span></button>
+    <button class="tile" id="btnHomeExport"><b>Export Excel</b><span>Current session (.xlsx)</span></button>
+    <button class="tile" data-go="settings"><b>Settings</b><span>Detection, backup, offline</span></button>
+  </div>
+  <div class="card" style="margin-top:14px"><b>How it works</b><div class="muted">OPEN APP &rarr; SCAN PRODUCT &rarr; VERIFY RESULT &rarr; CONFIRM &rarr; EXPORT</div></div>
+</section>
+
+<!-- REVIEW -->
+<section class="view" id="v-review">
+  <div class="row sp"><h2 id="stage">Camera Ready</h2><span class="muted" id="engineTag"></span></div>
+  <div class="progress"><i id="prog"></i></div>
+  <div id="warns"></div>
+  <div class="row" style="margin-bottom:6px">
+    <button class="btn sm ghost" id="zOut">&minus;</button><button class="btn sm ghost" id="zIn">+</button><button class="btn sm ghost" id="zFit">Fit</button>
+    <button class="btn sm ghost" id="btnAddBox">+ Add missed box</button>
+    <button class="btn sm ghost" id="btnStopOcr">Stop reading labels</button>
+  </div>
+  <div id="viewBox"><canvas id="cv"></canvas></div>
+  <div class="legend muted" style="margin-top:6px"><span><i style="background:#1fb85a"></i>Confident</span><span><i style="background:#f0900a"></i>Verify</span><span><i style="background:#d92d2d"></i>Unreadable</span><span><i style="background:#8a94a6"></i>Removed</span></div>
+  <div id="sheet" class="hidden"></div>
+  <div class="card" style="margin-top:10px"><div class="row sp"><div><b id="liveCount">0</b> boxes accepted &middot; <span id="liveLow">0</span> need verification</div></div>
+    <div class="row" style="margin-top:8px">
+      <button class="btn sm ghost" id="btnAcceptAll">Mark all verified</button>
+      <button class="btn sm ghost" id="btnBatch">Same product for all boxes&hellip;</button>
+    </div></div>
+  <div class="row"><button class="btn gold" style="flex:2" id="btnToResult">Continue &rarr; Result</button><button class="btn alt" style="flex:1" id="btnRetake">Retake Photo</button></div>
+</section>
+
+<!-- RESULT -->
+<section class="view" id="v-result">
+  <h2>Scan Result</h2>
+  <div class="stats">
+    <div class="stat big"><b id="rTotal">0</b><span>TOTAL DETECTED QUANTITY</span></div>
+    <div class="stat"><b id="rParts">0</b><span>Unique part numbers</span></div>
+    <div class="stat"><b id="rGroups">0</b><span>MRP groups</span></div>
+    <div class="stat"><b id="rUnread">0</b><span>Unreadable labels</span></div>
+    <div class="stat"><b id="rVerify">0</b><span>Need verification</span></div>
+    <div class="stat" style="grid-column:span 2"><b id="rTime" style="font-size:15px">-</b><span id="rStatus">Scan status</span></div>
+  </div>
+  <div id="rWarns"></div>
+  <div class="tblwrap"><table><thead><tr><th>Company Part Number</th><th>Raj Group Product Code</th><th class="n">Quantity</th><th class="n">MRP</th></tr></thead><tbody id="rBody"></tbody></table></div>
+  <div class="row" style="margin-top:12px">
+    <button class="btn gold" style="flex:1 1 100%" id="btnConfirm">Confirm Scan</button>
+    <button class="btn alt" id="btnEdit">Edit Result</button><button class="btn alt" id="btnRetake2">Retake Photo</button>
+    <button class="btn" id="btnAddSess">Add to Inventory Session</button>
+    <button class="btn alt" id="btnXlsx">Export to Excel</button><button class="btn alt" id="btnCsv">CSV</button><button class="btn alt" id="btnShare">Share Result</button>
+    <button class="btn ghost" id="btnNext">Scan Next Product</button>
+  </div>
+  <p class="muted">&ldquo;Confirm Scan&rdquo; and &ldquo;Add to Inventory Session&rdquo; both save this scan into the current session. Rows marked <span class="badge b-info">edited</span> contain manual corrections.</p>
+</section>
+
+<!-- SESSION -->
+<section class="view" id="v-session">
+  <h2>Current Inventory Session</h2>
+  <div id="sessEmpty" class="card hidden">No open session. <button class="btn sm" id="btnNewSess">Start New Session</button></div>
+  <div id="sessBox" class="hidden">
+    <div class="card"><div class="row sp"><div><b id="sName"></b><div class="muted" id="sSub"></div></div><b style="font-size:30px;color:var(--navy)" id="sTotal">0</b></div></div>
+    <div class="tblwrap"><table><thead><tr><th>Company Part Number</th><th>Raj Group Product Code</th><th class="n">Quantity</th><th class="n">MRP</th></tr></thead><tbody id="sBody"></tbody></table></div>
+    <h2 style="margin-top:14px">Scans in this session</h2><div class="card" id="sScans"></div>
+    <div class="row"><button class="btn" id="sXlsx">Export Complete Session</button><button class="btn alt" id="sCsv">CSV</button><button class="btn ghost" id="sUndo">Undo Last Scan</button><button class="btn ghost" id="sClose">Close Session</button><button class="btn ghost" id="sNew">Start New Session</button></div>
+  </div>
+</section>
+
+<!-- HISTORY -->
+<section class="view" id="v-history"><h2>Scan History</h2><div id="histList"></div></section>
+
+<!-- MASTER -->
+<section class="view" id="v-master">
+  <h2>Product Master <span class="muted" id="mCount"></span></h2>
+  <div class="row"><button class="btn sm" id="mImport">Import Excel / CSV</button><button class="btn sm alt" id="mAdd">Add product</button><button class="btn sm alt" id="mTemplate">Sample template</button><button class="btn sm alt" id="mExport">Export (xlsx)</button><button class="btn sm alt" id="mExportCsv">Export (csv)</button></div>
+  <input type="file" id="mFile" accept=".csv,.xlsx" class="hidden">
+  <input id="mSearch" placeholder="Search part number, product code or name" style="margin:10px 0">
+  <div id="mReport"></div>
+  <div class="tblwrap"><table><thead><tr><th>Company Part Number</th><th>Raj Group Product Code</th><th>Product Name</th><th class="n">Ref. MRP</th><th></th></tr></thead><tbody id="mBody"></tbody></table></div>
+  <p class="muted">Reference MRP is informational only; it never replaces the MRP read from the physical box. Product codes are stored as text (leading zeros kept).</p>
+</section>
+
+<!-- SETTINGS -->
+<section class="view" id="v-settings">
+  <h2>Settings</h2>
+  <div class="card"><b>Detection engine</b><div class="muted" id="setEngine">checking…</div>
+    <label>Mode</label><select id="setMode"><option value="auto">Auto (trained model if installed, else experimental)</option><option value="classical">Experimental built-in detector only</option></select>
+    <label>Green threshold: box confidence ≥ <span id="setConfV"></span></label><input type="range" id="setConf" min="0.3" max="0.9" step="0.05">
+    <label><input type="checkbox" id="setOcr" style="width:auto"> Read part numbers &amp; MRP automatically after counting</label>
+    <label><input type="checkbox" id="setAuto" style="width:auto"> Auto Capture when the camera is steady (about 1.5 s)</label>
+    <label>Language</label><select id="setLang"><option value="en">English</option></select><div class="muted">Hindi / Gujarati can be added in <code>js/app.js</code> (LANG table).</div>
+  </div>
+  <div class="card"><b>Offline use</b><div class="muted">The app, OCR engine and English OCR data are served from this site and cached by the browser. An internet connection is needed once, to load them. A trained detection model (if installed) is cached the same way.</div><div class="row" style="margin-top:8px"><button class="btn sm" id="btnOffline">Prepare offline use</button><span class="muted" id="offlineMsg"></span></div></div>
+  <div class="card"><b>Backup &amp; restore</b><div class="muted">Data is stored only in this browser on this device. Clearing browser data or uninstalling the app deletes it. Back up regularly.</div><div class="row" style="margin-top:8px"><button class="btn sm" id="btnBackup">Download backup (.json)</button><button class="btn sm alt" id="btnRestore">Restore backup</button><button class="btn sm red" id="btnWipe">Erase all local data</button></div><input type="file" id="fileRestore" accept=".json" class="hidden"></div>
+  <div class="card"><b>Privacy</b><div class="muted">Photos are processed on this device and are never uploaded. No analytics or tracking. The camera is released as soon as you leave the camera screen. Third-party licences: <a href="THIRD_PARTY_LICENSES.md">THIRD_PARTY_LICENSES.md</a></div></div>
+</section>
+</main>
+<footer>RAJ GROUP | Smart Inventory Solutions</footer>
+</div>
+
+<!-- CAMERA -->
+<div id="camera">
+  <video id="video" playsinline muted></video>
+  <div id="guide"></div>
+  <div id="camMsg">Camera Ready</div>
+  <div id="camBar">
+    <div class="camrow" id="zoomRow"><span style="color:#fff;font-size:13px">Zoom</span><input type="range" id="zoomWrap"></div>
+    <div class="camrow"><button class="btn" id="cClose">Close</button><button class="shutter" id="cShot" aria-label="Capture Photo"></button><button class="btn" id="cUpload">Upload</button></div>
+    <div class="camrow"><button class="btn" id="cAuto">Auto Capture</button><button class="btn" id="cTorch">Flashlight</button><button class="btn" id="cFull">Full screen</button></div>
+  </div>
+</div>
+<dialog id="dlg"><form method="dialog" id="dlgForm"><h3 id="dlgTitle"></h3><div id="dlgBody"></div><div class="row" style="margin-top:12px;justify-content:flex-end"><button class="btn ghost" value="cancel" id="dlgCancel">Cancel</button><button class="btn" value="ok" id="dlgOk">OK</button></div></form></dialog>
+<div id="toast"></div>
+
+<script src="vendor/exceljs.min.js"></script>
+<script src="js/core.js"></script>
+<script src="js/db.js"></script>
+<script src="js/exporter.js"></script>
+<script src="js/detector.js"></script>
+<script src="js/ocr.js"></script>
+<script src="js/camera.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

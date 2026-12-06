@@ -1,0 +1,9 @@
+{
+  "name": "raj-box-yolov8n",
+  "version": "2026-01",
+  "file": "box-detector.onnx",
+  "input": 640,
+  "conf": 0.4,
+  "iou": 0.5,
+  "classes": ["box"]
+}
