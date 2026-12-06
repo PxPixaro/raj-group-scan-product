@@ -26,19 +26,23 @@ window.RGGemini = (function () {
     return JSON.parse(t.map(function (p) { return p.text || ''; }).join(''));
   }
 
-  /** Stage 1: individual product boxes -> [{x,y,w,h}] in canvas pixels */
-  async function detectBoxes(cfg, canvas) {
-    var schema = { type: 'ARRAY', items: { type: 'OBJECT', properties: { box_2d: { type: 'ARRAY', items: { type: 'INTEGER' } } }, required: ['box_2d'] } };
-    var prompt = 'This photo shows product boxes/cartons (retail packs). Detect EVERY individual physical box that is at least partly visible, one entry per physical box. ' +
-      'Do NOT return stickers, barcodes, logos, hang-tabs or text as separate items. Boxes that touch or are stacked are separate items. Do not invent hidden boxes. ' +
-      'Return box_2d as [ymin, xmin, ymax, xmax] normalised to 0-1000 around each whole box.';
-    var arr = await call(cfg, [{ text: prompt }, { inline_data: { mime_type: 'image/jpeg', data: toJpeg(canvas, 1600) } }], schema), out = [];
+  /** Stage 1: individual product boxes -> [{x,y,w,h}] in canvas pixels. hint = user's description of their product boxes. */
+  async function detectBoxes(cfg, canvas, hint) {
+    var schema = { type: 'ARRAY', items: { type: 'OBJECT', properties: { box_2d: { type: 'ARRAY', items: { type: 'INTEGER' } }, what: { type: 'STRING' }, is_product_box: { type: 'BOOLEAN' } }, required: ['box_2d', 'what', 'is_product_box'] } };
+    var prompt = 'This is a warehouse photo. The items to count are PRODUCT BOXES: boxed retail packs / cartons of the same kind of goods' + (hint ? ' (' + hint + ')' : '') + '. ' +
+      'List EVERY individual product box that is at least partly visible, one entry per physical box (boxes that touch or are stacked are separate entries). ' +
+      'Also list other prominent objects you see that are NOT product boxes (calculator, keyboard, monitor, phone, tape, paper, stickers, labels, barcodes, shelf, hands, tools, bags) with is_product_box=false so they can be excluded. ' +
+      'Never return a sticker, label, barcode, logo or hang-tab as a product box. Do not invent hidden boxes. what = 2-4 word description. ' +
+      'box_2d = [ymin, xmin, ymax, xmax] normalised to 0-1000 around the whole object.';
+    var arr = await call(cfg, [{ text: prompt }, { inline_data: { mime_type: 'image/jpeg', data: toJpeg(canvas, 2000, 0.9) } }], schema), out = [], skipped = [];
     (arr || []).forEach(function (o) {
       var b = o.box_2d; if (!b || b.length !== 4) return;
       var y0 = b[0] / 1000 * canvas.height, x0 = b[1] / 1000 * canvas.width, y1 = b[2] / 1000 * canvas.height, x1 = b[3] / 1000 * canvas.width;
-      if (x1 - x0 > 8 && y1 - y0 > 8) out.push({ x: x0, y: y0, w: x1 - x0, h: y1 - y0, conf: 0.65, engine: 'gemini' });
+      if (x1 - x0 <= 8 || y1 - y0 <= 8) return;
+      if (!o.is_product_box) { skipped.push(o.what || 'object'); return; }
+      out.push({ x: x0, y: y0, w: x1 - x0, h: y1 - y0, conf: 0.65, engine: 'gemini', what: o.what });
     });
-    return C.nms(out, 0.6);
+    var kept = C.nms(out, 0.6); kept.skipped = skipped; return kept;
   }
 
   /** Stage 2: read part number + MRP from box crops (batches). Returns [{part, mrp, readable}] aligned with boxes. */

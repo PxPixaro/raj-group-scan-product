@@ -52,6 +52,7 @@
   <div class="card" style="margin-top:10px"><div class="row sp"><div><b id="liveCount">0</b> boxes accepted &middot; <span id="liveLow">0</span> need verification</div></div>
     <div class="row" style="margin-top:8px">
       <button class="btn sm ghost" id="btnAcceptAll">Mark all verified</button>
+      <button class="btn sm ghost" id="btnOdd">Remove odd-sized items</button>
       <button class="btn sm ghost" id="btnBatch">Same product for all boxes&hellip;</button>
     </div></div>
   <div class="row"><button class="btn gold" style="flex:2" id="btnToResult">Continue &rarr; Result</button><button class="btn alt" style="flex:1" id="btnRetake">Retake Photo</button></div>
@@ -119,6 +120,7 @@
   <div class="card"><b>Gemini AI (optional, cloud)</b><div class="muted">Much better at counting white boxes and reading tiny MRP stickers. <b>When ON, your photos and label crops are sent to Google.</b> With a free key Google may use them to improve its products. Leave OFF for confidential stock.</div>
     <label><input type="checkbox" id="setGem" style="width:auto"> Use Gemini for counting &amp; reading labels</label>
     <label>Your Gemini API key (kept only in this browser)</label><input id="setGemKey" type="password" autocomplete="off" placeholder="paste key from aistudio.google.com/apikey">
+    <label>Describe your product boxes (helps Gemini ignore calculators, stickers…)</label><input id="setGemHint" placeholder="e.g. white cardboard ink-cartridge boxes with a hang tab">
     <label>Model name</label><input id="setGemModel" placeholder="gemini-2.5-flash">
     <div class="row" style="margin-top:8px"><button class="btn sm" id="btnGemTest">Test key</button><span class="muted" id="gemMsg"></span></div></div>
   <div class="card"><b>Offline use</b><div class="muted">The app, OCR engine and English OCR data are served from this site and cached by the browser. An internet connection is needed once, to load them. A trained detection model (if installed) is cached the same way.</div><div class="row" style="margin-top:8px"><button class="btn sm" id="btnOffline">Prepare offline use</button><span class="muted" id="offlineMsg"></span></div></div>

@@ -15,7 +15,7 @@
   } };
   function t(k) { return (LANG[S.settings.lang] || LANG.en)[k] || LANG.en[k] || k; }
 
-  var S = { mode: 'mrp', settings: { mode: 'auto', conf: 0.6, ocr: true, auto: false, lang: 'en', gem: false, gemKey: '', gemModel: 'gemini-2.5-flash' }, master: {}, sessions: [], curId: null, scan: null, view: 'home' };
+  var S = { mode: 'mrp', settings: { mode: 'auto', conf: 0.6, ocr: true, auto: false, lang: 'en', gem: false, gemKey: '', gemModel: 'gemini-2.5-flash', gemHint: '' }, master: {}, sessions: [], curId: null, scan: null, view: 'home' };
 
   /* ---------- helpers ---------- */
   var toastT; function toast(m) { var e = $('toast'); e.textContent = m; e.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(function () { e.classList.remove('on'); }, 2600); }
@@ -115,7 +115,8 @@
       if (cloudOn()) {
         try {
           $('stage').textContent = 'Detecting Product Boxes (Gemini AI)…';
-          var gb = await Gem.detectBoxes(gemCfg(), canvas); gb = Det.readingOrder(gb);
+          var gb = await Gem.detectBoxes(gemCfg(), canvas, S.settings.gemHint), skipped = gb.skipped; gb = Det.readingOrder(gb); gb.skipped = skipped;
+          if (gb.skipped && gb.skipped.length) warn('Gemini ignored non-product objects: ' + gb.skipped.slice(0, 6).join(', ') + '.');
           det = { boxes: gb, engine: 'gemini:' + S.settings.gemModel, experimental: false, cloud: true }; sc.cloud = true;
         } catch (e) { warn('Gemini failed (' + e.message + '). Using the on-device detector instead.', 'bad'); }
       }
@@ -124,6 +125,7 @@
       sc.engine = det.engine; sc.experimental = det.experimental;
       sc.boxes = det.boxes.map(function (d, i) { return { id: i + 1, n: i + 1, x: d.x, y: d.y, w: d.w, h: d.h, conf: d.conf, source: 'ai', split: d.split, part: { value: '', src: 'ai' }, mrp: { value: null, src: 'ai' } }; });
     } catch (e) { warn('Detection failed: ' + e.message, 'bad'); setStage('verify', 100); return; }
+    flagOutliers(sc);
     $('engineTag').textContent = det.cloud ? 'Gemini AI (cloud)' : det.experimental ? 'Experimental detector' : 'Model: ' + det.engine.replace('onnx:', '');
     if (det.cloud) warn('Counted by Gemini AI (cloud). It is not validated either: compare the numbered boxes with the photo.');
     setStage('counting', 30); drawAll(); updateLive();
@@ -134,6 +136,19 @@
     if (sc.cloud) await readAllLabelsCloud(sc); else if (S.settings.ocr) await readAllLabels(sc); else finishScan(sc);
   }
 
+  function median(a) { a = a.slice().sort(function (x, y) { return x - y; }); return a.length ? a[Math.floor(a.length / 2)] : 0; }
+  /** boxes whose size is very different from the typical box are probably not product boxes (calculator, sticker...) */
+  function flagOutliers(sc) {
+    var act = sc.boxes.filter(function (b) { return !b.removed; }); if (act.length < 3) return;
+    var m = median(act.map(function (b) { return b.w * b.h; }));
+    act.forEach(function (b) { var r = b.w * b.h / m; b.outlier = r < 0.35 || r > 3; if (b.outlier) b.note = 'Very different size from the other boxes - maybe not a product box'; });
+    var n = act.filter(function (b) { return b.outlier; }).length; if (n) warn(n + ' item(s) have a very different size from the rest (orange). Use “Remove odd-sized items” if they are not product boxes.');
+  }
+  function keepLike(sc, ref) {
+    var ra = ref.w * ref.h, rr = ref.w / ref.h, gone = 0;
+    sc.boxes.forEach(function (b) { if (b.removed || b === ref) return; var a = b.w * b.h / ra, q = (b.w / b.h) / rr; if (a < 0.5 || a > 2 || q < 0.65 || q > 1.55) { b.removed = true; b.edited = true; gone++; } });
+    return gone;
+  }
   function cloudOn() { return S.settings.gem && S.settings.gemKey; }
   function gemCfg() { return { key: S.settings.gemKey, model: S.settings.gemModel || 'gemini-2.5-flash' }; }
   function applyGem(b, r) {
@@ -192,6 +207,7 @@
     if (b.removed) return 'removed';
     if (b.verified) return 'ok';
     var thr = S.settings.conf;
+    if (b.outlier) return 'low';
     if (S.scan && S.scan.mode === 'count') return b.conf >= thr && !b.split ? 'ok' : 'low';
     if (!b.ocrDone && b.part.src !== 'manual') return b.conf >= thr && !b.split ? 'ok' : 'low';
     if (b.part.src === 'manual' && b.part.value) return b.conf >= thr || b.source === 'manual' ? 'ok' : 'low';
@@ -260,9 +276,10 @@
       '<div class="muted">Detection ' + Math.round(b.conf * 100) + '%' + (b.part.conf != null && b.part.value ? ' · part OCR ' + Math.round(b.part.conf * 100) + '%' : '') + (b.tooSmall ? ' · label too small — take a closer photo' : '') + (b.note ? '<br>' + esc(b.note) : '') + '</div>' +
       (cnt ? '' : '<div class="row"><div style="flex:2;min-width:140px"><label>Company Part Number</label><input id="shPart" value="' + esc(b.part.value) + '"></div><div style="flex:1;min-width:100px"><label>MRP ₹</label><input id="shMrp" inputmode="decimal" value="' + (b.mrp.value == null ? '' : b.mrp.value) + '"></div></div>') +
       (chips && !cnt ? '<div style="margin-top:6px">' + chips + '</div>' : '') +
-      '<div class="row" style="margin-top:8px"><button class="btn sm" id="shApply">Save &amp; mark verified</button><button class="btn sm ghost" id="shReread">Re-read label</button><button class="btn sm ' + (b.removed ? 'ghost' : 'red') + '" id="shRemove">' + (b.removed ? 'Restore box' : 'Remove box') + '</button></div>';
+      '<div class="row" style="margin-top:8px"><button class="btn sm gold" id="shLike">Keep only boxes like this</button><button class="btn sm" id="shApply">Save &amp; mark verified</button><button class="btn sm ghost" id="shReread">Re-read label</button><button class="btn sm ' + (b.removed ? 'ghost' : 'red') + '" id="shRemove">' + (b.removed ? 'Restore box' : 'Remove box') + '</button></div>';
     $('shClose').onclick = function () { sc.selected = null; drawAll(); renderSheet(); };
     sh.querySelectorAll('[data-use]').forEach(function (e) { e.onclick = function () { $('shPart').value = e.dataset.use; }; });
+    $('shLike').onclick = async function () { var n = sc.boxes.filter(function (x) { if (x.removed || x === b) return false; var a = x.w * x.h / (b.w * b.h), q = (x.w / x.h) / (b.w / b.h); return a < 0.5 || a > 2 || q < 0.65 || q > 1.55; }).length; if (!n) return toast('All other boxes already look like this one'); if (!(await confirmBox('Keep only boxes like this', n + ' item(s) with a different size/shape will be removed (you can restore them by tapping them). Continue?', 'Remove ' + n))) return; keepLike(sc, b); drawAll(); updateLive(); renderSheet(); };
     if (cnt) { $('shApply').remove(); $('shReread').remove(); }
     else $('shApply').onclick = function () {
       var pv = C.normPart($('shPart').value), mv = $('shMrp').value.trim(), mn = mv === '' ? null : C.toNumber(mv);
@@ -400,7 +417,7 @@
 
   /* ---------- settings / backup ---------- */
   async function renderSettings() {
-    $('setMode').value = S.settings.mode; $('setConf').value = S.settings.conf; $('setConfV').textContent = S.settings.conf; $('setOcr').checked = S.settings.ocr; $('setAuto').checked = S.settings.auto; $('setGem').checked = S.settings.gem; $('setGemKey').value = S.settings.gemKey || ''; $('setGemModel').value = S.settings.gemModel || 'gemini-2.5-flash'; $('setLang').value = S.settings.lang;
+    $('setMode').value = S.settings.mode; $('setConf').value = S.settings.conf; $('setConfV').textContent = S.settings.conf; $('setOcr').checked = S.settings.ocr; $('setAuto').checked = S.settings.auto; $('setGem').checked = S.settings.gem; $('setGemKey').value = S.settings.gemKey || ''; $('setGemModel').value = S.settings.gemModel || 'gemini-2.5-flash'; $('setGemHint').value = S.settings.gemHint || ''; $('setLang').value = S.settings.lang;
     var st = await Det.status();
     $('setEngine').textContent = st.engine === 'onnx' ? 'Trained model loaded: ' + st.name + ' ' + st.version : 'No trained model installed (models/box-detector.onnx not found) → experimental built-in detector. See training/README.md.' + (st.error ? ' Model error: ' + st.error : '');
   }
@@ -456,6 +473,7 @@
     $('zFit').onclick = function () { S.scan.zoom = 1; sizeCanvas(); drawAll(); };
     window.addEventListener('resize', function () { if (S.view === 'review') { sizeCanvas(); drawAll(); } });
     $('btnAddBox').onclick = function () { var sc = S.scan; sc.draw = !sc.draw; $('viewBox').classList.toggle('draw', sc.draw); $('btnAddBox').textContent = sc.draw ? 'Drag on the photo… (tap to cancel)' : '+ Add missed box'; };
+    $('btnOdd').onclick = async function () { var sc = S.scan, odd = sc.boxes.filter(function (b) { return b.outlier && !b.removed; }); if (!odd.length) return toast('No odd-sized items found'); odd.forEach(function (b) { b.removed = true; b.edited = true; }); drawAll(); updateLive(); toast(odd.length + ' item(s) removed - tap one to restore'); };
     $('btnStopOcr').onclick = function () { S.scan.stop = true; };
     $('btnAcceptAll').onclick = async function () { var sc = S.scan; if (!(await confirmBox('Mark all verified', 'Confirm that you have visually checked every numbered box against the photo?', 'Yes, verified'))) return; sc.boxes.forEach(function (b) { if (!b.removed) b.verified = true; }); drawAll(); updateLive(); };
     $('btnBatch').onclick = async function () {
@@ -491,6 +509,7 @@
       S.settings.gem = e.target.checked; saveSettings();
     };
     $('setGemKey').onchange = function (e) { S.settings.gemKey = e.target.value.trim(); if (!S.settings.gemKey) S.settings.gem = false; saveSettings(); };
+    $('setGemHint').onchange = function (e) { S.settings.gemHint = e.target.value.trim().slice(0, 200); saveSettings(); };
     $('setGemModel').onchange = function (e) { S.settings.gemModel = e.target.value.trim() || 'gemini-2.5-flash'; saveSettings(); };
     $('btnGemTest').onclick = async function () { var m = $('gemMsg'); m.textContent = 'Testing…'; try { S.settings.gemKey = $('setGemKey').value.trim(); S.settings.gemModel = $('setGemModel').value.trim() || 'gemini-2.5-flash'; saveSettings(); await Gem.testKey(gemCfg()); m.textContent = 'Key and model OK ✓'; } catch (err) { m.textContent = 'Failed: ' + err.message; } };
     $('setOcr').onchange = function (e) { S.settings.ocr = e.target.checked; saveSettings(); }; $('setAuto').onchange = function (e) { S.settings.auto = e.target.checked; saveSettings(); }; $('setLang').onchange = function (e) { S.settings.lang = e.target.value; saveSettings(); };

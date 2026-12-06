@@ -33,3 +33,7 @@ iPhone Safari · auto-capture thresholds · torch/zoom · part/MRP OCR accuracy 
 Photograph piles of 5 / 10 / 25 / 50 real boxes (3 photos each, different angles/lights). Record per photo: true count, app count,
 missed, extra, part correct?, MRP correct per box. Compute exact-count rate and per-box part/MRP accuracy. Do this with the built-in
 detector and again after training a model.
+
+## Update 2026-12-06 (after first phone test)
+Real phone screenshots (`tests/real/`) showed the built-in detector picks text blocks, not white boxes: **the on-device detector is not usable on real white cartons.** Zero-shot OWL-ViT (transformers.js, 127-600 MB) was tried in the browser pane and failed to load (unsupported ONNX op), so it was dropped.
+Added: Gemini prompt that must classify each object (`is_product_box`) so calculators/stickers are excluded; size-outlier flagging + "Remove odd-sized items"; "Keep only boxes like this" (select one real box); minimum-size filter in the local detector. Verified only against a **mocked** Gemini response.

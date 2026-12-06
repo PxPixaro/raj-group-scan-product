@@ -117,7 +117,7 @@ window.RGDetector = (function () {
     var total = w * h;
     var cand = comps.filter(function (c) {
       var fr = (c.w * c.h) / total, ar = Math.max(c.w / c.h, c.h / c.w);
-      return fr > 0.004 && fr < 0.9 && c.fill > 0.6 && ar < 5 && !(c.w > 0.92 * w && c.h > 0.92 * h);
+      return fr > 0.01 && fr < 0.9 && c.fill > 0.6 && ar < 5 && !(c.w > 0.92 * w && c.h > 0.92 * h);
     });
     if (!cand.length) return [];
     var areas = cand.filter(function (c) { return c.fill > 0.75; }).map(function (c) { return c.w * c.h; }).sort(function (a, b) { return a - b; });
