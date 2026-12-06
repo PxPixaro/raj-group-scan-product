@@ -1,6 +1,6 @@
 /* Offline app shell. Bump VERSION when shipping new files. Large engines (vendor/, models/) are cached the first time they are used,
    or all at once via Settings -> "Prepare offline use". Nothing is uploaded anywhere. */
-const VERSION = 'rg-scan-v4';
+const VERSION = 'rg-scan-v5';
 const SHELL = ['./', 'index.html', 'manifest.json', 'css/app.css', 'js/core.js', 'js/db.js', 'js/exporter.js', 'js/detector.js', 'js/ocr.js', 'js/camera.js', 'js/gemini.js', 'js/app.js', 'assets/raj-group-logo.png', 'assets/icons/icon-192.png', 'vendor/exceljs.min.js', 'templates/product-master-template.csv'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== VERSION).map(k => caches.delete(k)))).then(() => self.clients.claim())); });

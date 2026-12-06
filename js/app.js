@@ -15,7 +15,7 @@
   } };
   function t(k) { return (LANG[S.settings.lang] || LANG.en)[k] || LANG.en[k] || k; }
 
-  var S = { mode: 'mrp', settings: { mode: 'auto', conf: 0.6, ocr: true, auto: false, lang: 'en', gem: false, gemKey: '', gemModel: 'gemini-2.5-flash', gemHint: '' }, master: {}, sessions: [], curId: null, scan: null, view: 'home' };
+  var S = { mode: 'mrp', settings: { mode: 'auto', conf: 0.6, ocr: true, auto: false, lang: 'en', gem: false, gemKey: '', gemModel: 'gemini-3.5-flash-lite', gemHint: '' }, master: {}, sessions: [], curId: null, scan: null, view: 'home' };
 
   /* ---------- helpers ---------- */
   var toastT; function toast(m) { var e = $('toast'); e.textContent = m; e.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(function () { e.classList.remove('on'); }, 2600); }
@@ -150,26 +150,39 @@
     return gone;
   }
   function cloudOn() { return S.settings.gem && S.settings.gemKey; }
-  function gemCfg() { return { key: S.settings.gemKey, model: S.settings.gemModel || 'gemini-2.5-flash' }; }
+  function gemCfg() { return { key: S.settings.gemKey, model: S.settings.gemModel || 'gemini-3.5-flash-lite', onModel: function (m) { S.settings.gemModel = m; saveSettings(); toast('Gemini model updated to ' + m); } }; }
   function applyGem(b, r) {
     b.ocrDone = true; b.rawText = '';
-    if (b.part.src !== 'manual') {
+    if (b.part.src !== 'manual' && b.part.status !== 'ok') {
       if (r && r.part) { var m = C.matchMaster(r.part, S.master); b.part = { value: m.status === 'exact' ? m.part : r.part, conf: 0.8, src: 'ai', raw: r.part, status: m.status === 'exact' ? 'ok' : m.status === 'suggested' ? 'suggest' : m.status === 'ambiguous' ? 'check' : 'unmapped' }; if (m.status === 'suggested') { b.part.suggestion = m.part; b.note = 'Read "' + r.part + '", resembles master part ' + m.part; } if (m.status === 'ambiguous') b.part.options = m.options; }
       else b.part = { value: '', src: 'ai', status: 'none' };
     }
-    if (b.mrp.src !== 'manual') b.mrp = r && r.mrp != null ? { value: r.mrp, conf: 0.8, src: 'ai' } : { value: null, conf: 0, src: 'ai' };
+    if (b.mrp.src !== 'manual' && b.mrp.value == null) b.mrp = r && r.mrp != null ? { value: r.mrp, conf: 0.8, src: 'ai' } : { value: null, conf: 0, src: 'ai' };
     if (r && !r.readable) b.tooSmall = true;
   }
+  /** Hybrid: read every label on the device first (free, private); send ONLY the boxes it could not read well to Gemini. */
   async function readAllLabelsCloud(sc) {
-    var list = sc.boxes.filter(function (b) { return !b.removed && !b.ocrDone; });
+    var list = sc.boxes.filter(function (b) { return !b.removed && !b.ocrDone; }), need = [], i;
     try {
-      setStage('reading', 40);
-      var res = await Gem.readLabels(gemCfg(), sc.canvas, list, function (d, n) { $('stage').textContent = t('reading') + ' — Gemini (' + d + '/' + n + ')'; $('prog').style.width = (40 + 50 * d / n) + '%'; });
-      list.forEach(function (b, i) { applyGem(b, res[i]); });
-    } catch (e) { warn('Gemini label reading failed: ' + e.message + '. Trying on-device OCR…', 'bad'); sc.cloud = false; if (S.settings.ocr) { await readAllLabels(sc); return; } }
+      $('stage').textContent = 'Loading OCR engine…'; await OCR.init();
+      for (i = 0; i < list.length; i++) {
+        if (S.scan !== sc) return;
+        $('stage').textContent = t('reading') + ' — on device (' + (i + 1) + '/' + list.length + ')'; $('prog').style.width = (35 + 30 * i / list.length) + '%';
+        var r = await OCR.readBox(sc.canvas, list[i], S.master), b = list[i];
+        b.tooSmall = r.tooSmall; b.rawText = r.text; b.part = r.part; b.mrp = r.mrp; b.ocrDone = true;
+        if (!(b.part.status === 'ok' && b.mrp.value != null)) need.push(b);
+        drawAll(); updateLive();
+      }
+    } catch (e) { need = list.filter(function (b) { return !b.ocrDone; }); warn('On-device OCR problem (' + e.message + '). Sending unread boxes to Gemini.'); }
+    if (need.length) {
+      try {
+        setStage('reading', 70);
+        var res = await Gem.readLabels(gemCfg(), sc.canvas, need, function (d, n) { $('stage').textContent = t('reading') + ' — Gemini for ' + n + ' hard box(es) (' + d + '/' + n + ')'; $('prog').style.width = (70 + 25 * d / n) + '%'; });
+        need.forEach(function (b, k) { applyGem(b, res[k]); b.gem = true; });
+      } catch (e) { warn('Gemini label reading failed: ' + e.message + '. Unread boxes stay empty — enter them by hand.', 'bad'); }
+    }
     drawAll(); updateLive(); if (S.scan === sc) finishScan(sc);
   }
-
   async function readAllLabels(sc) {
     sc.ocrBusy = true; sc.stop = false; $('btnStopOcr').classList.remove('hidden');
     var list = sc.boxes.filter(function (b) { return !b.removed && !b.ocrDone; }), i = 0;
@@ -417,7 +430,7 @@
 
   /* ---------- settings / backup ---------- */
   async function renderSettings() {
-    $('setMode').value = S.settings.mode; $('setConf').value = S.settings.conf; $('setConfV').textContent = S.settings.conf; $('setOcr').checked = S.settings.ocr; $('setAuto').checked = S.settings.auto; $('setGem').checked = S.settings.gem; $('setGemKey').value = S.settings.gemKey || ''; $('setGemModel').value = S.settings.gemModel || 'gemini-2.5-flash'; $('setGemHint').value = S.settings.gemHint || ''; $('setLang').value = S.settings.lang;
+    $('setMode').value = S.settings.mode; $('setConf').value = S.settings.conf; $('setConfV').textContent = S.settings.conf; $('setOcr').checked = S.settings.ocr; $('setAuto').checked = S.settings.auto; $('setGem').checked = S.settings.gem; $('setGemKey').value = S.settings.gemKey || ''; $('setGemModel').value = S.settings.gemModel || 'gemini-3.5-flash-lite'; $('setGemHint').value = S.settings.gemHint || ''; $('setLang').value = S.settings.lang;
     var st = await Det.status();
     $('setEngine').textContent = st.engine === 'onnx' ? 'Trained model loaded: ' + st.name + ' ' + st.version : 'No trained model installed (models/box-detector.onnx not found) → experimental built-in detector. See training/README.md.' + (st.error ? ' Model error: ' + st.error : '');
   }
@@ -510,8 +523,8 @@
     };
     $('setGemKey').onchange = function (e) { S.settings.gemKey = e.target.value.trim(); if (!S.settings.gemKey) S.settings.gem = false; saveSettings(); };
     $('setGemHint').onchange = function (e) { S.settings.gemHint = e.target.value.trim().slice(0, 200); saveSettings(); };
-    $('setGemModel').onchange = function (e) { S.settings.gemModel = e.target.value.trim() || 'gemini-2.5-flash'; saveSettings(); };
-    $('btnGemTest').onclick = async function () { var m = $('gemMsg'); m.textContent = 'Testing…'; try { S.settings.gemKey = $('setGemKey').value.trim(); S.settings.gemModel = $('setGemModel').value.trim() || 'gemini-2.5-flash'; saveSettings(); await Gem.testKey(gemCfg()); m.textContent = 'Key and model OK ✓'; } catch (err) { m.textContent = 'Failed: ' + err.message; } };
+    $('setGemModel').onchange = function (e) { S.settings.gemModel = e.target.value.trim() || 'gemini-3.5-flash-lite'; saveSettings(); };
+    $('btnGemTest').onclick = async function () { var m = $('gemMsg'); m.textContent = 'Testing…'; try { S.settings.gemKey = $('setGemKey').value.trim(); S.settings.gemModel = $('setGemModel').value.trim() || 'gemini-3.5-flash-lite'; saveSettings(); var cfg = gemCfg(), msg = await Gem.testKey(cfg); $('setGemModel').value = S.settings.gemModel; m.textContent = msg + ' ✓'; } catch (err) { m.textContent = 'Failed: ' + err.message; } };
     $('setOcr').onchange = function (e) { S.settings.ocr = e.target.checked; saveSettings(); }; $('setAuto').onchange = function (e) { S.settings.auto = e.target.checked; saveSettings(); }; $('setLang').onchange = function (e) { S.settings.lang = e.target.value; saveSettings(); };
     $('btnOffline').onclick = prepareOffline; $('btnBackup').onclick = backup; $('btnRestore').onclick = function () { $('fileRestore').click(); }; $('fileRestore').onchange = function (e) { restore(e.target.files[0]); e.target.value = ''; };
     $('btnWipe').onclick = async function () { if (await confirmBox('Erase all local data', 'This permanently deletes the Product Master, all sessions and settings on this device. Download a backup first. Continue?', 'Erase everything')) { await DB.clear('master'); await DB.clear('sessions'); await DB.clear('kv'); S.master = {}; S.sessions = []; S.curId = null; toast('All local data erased'); show('home'); } };

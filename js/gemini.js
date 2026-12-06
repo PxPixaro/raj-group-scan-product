@@ -14,9 +14,23 @@ window.RGGemini = (function () {
     var k = Math.min(1.5, maxSide / Math.max(sw, sh)), c = document.createElement('canvas'); c.width = Math.max(16, Math.round(sw * k)); c.height = Math.max(16, Math.round(sh * k));
     c.getContext('2d').drawImage(src, sx, sy, sw, sh, 0, 0, c.width, c.height); return c;
   }
-  async function call(cfg, parts, schema) {
+  /** Ask Google which models this key can use and pick the best "flash" one (model names change over time). */
+  async function resolveModel(cfg) {
+    var res = await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200', { headers: { 'x-goog-api-key': cfg.key } });
+    if (!res.ok) throw new Error('Cannot list models (HTTP ' + res.status + ')');
+    var list = (await res.json()).models || [], c = list.filter(function (m) {
+      return (m.supportedGenerationMethods || []).indexOf('generateContent') >= 0 && /gemini-[\d.]+-flash/.test(m.name) && !/image|tts|live|audio|embed|thinking|exp|robotics|computer/.test(m.name);
+    }).map(function (m) { var n = m.name.replace('models/', ''), v = parseFloat((n.match(/gemini-([\d.]+)/) || [0, 0])[1]); return { n: n, v: v, lite: /lite/.test(n), preview: /preview/.test(n) }; });
+    if (!c.length) throw new Error('No Gemini flash model available for this key.');
+    c.sort(function (x, y) { return (x.preview - y.preview) || (x.lite - y.lite) || (y.v - x.v); });
+    return c[0].n;
+  }
+  async function call(cfg, parts, schema, retried) {
     var body = { contents: [{ parts: parts }], generationConfig: { temperature: 0, responseMimeType: 'application/json', responseSchema: schema } };
     var res = await fetch(API + encodeURIComponent(cfg.model) + ':generateContent', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': cfg.key }, body: JSON.stringify(body) });
+    if (res.status === 404 && !retried) { // model retired: auto-pick a current one and remember it
+      cfg.model = await resolveModel(cfg); if (cfg.onModel) cfg.onModel(cfg.model); return call(cfg, parts, schema, true);
+    }
     if (!res.ok) {
       var msg = ''; try { msg = (await res.json()).error.message; } catch (e) { /* ignore */ }
       throw new Error('Gemini ' + res.status + (res.status === 429 ? ' (free limit reached, wait a minute)' : '') + (msg ? ': ' + msg.slice(0, 160) : ''));
@@ -62,9 +76,10 @@ window.RGGemini = (function () {
   }
 
   async function testKey(cfg) {
-    var res = await fetch(API + encodeURIComponent(cfg.model) + '?key=' + encodeURIComponent(cfg.key));
-    if (!res.ok) throw new Error('HTTP ' + res.status + (res.status === 400 || res.status === 403 ? ' (key or model not accepted)' : res.status === 404 ? ' (model name not found)' : ''));
-    return true;
+    var res = await fetch(API + encodeURIComponent(cfg.model), { headers: { 'x-goog-api-key': cfg.key } });
+    if (res.status === 404) { var m = await resolveModel(cfg); cfg.model = m; if (cfg.onModel) cfg.onModel(m); return 'Old model name replaced by ' + m; }
+    if (!res.ok) throw new Error('HTTP ' + res.status + (res.status === 400 || res.status === 403 ? ' (key not accepted)' : ''));
+    return 'Key and model OK';
   }
   return { detectBoxes: detectBoxes, readLabels: readLabels, testKey: testKey };
 })();
