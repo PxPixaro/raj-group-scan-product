@@ -158,5 +158,5 @@ window.RGDetector = (function () {
       return rp !== rq ? rp - rq : p.x - q.x;
     });
   }
-  return { detect: detect, status: status, detectClassical: detectClassical };
+  return { detect: detect, status: status, detectClassical: detectClassical, readingOrder: readingOrder };
 })();

@@ -108,25 +108,25 @@
   }
 
   /* ---------- grouping ---------- */
-  var NO_PART = 'PART NOT READ';
+  var NO_PART = 'PART NOT READ', COUNT_ONLY = 'BOX COUNT ONLY';
   /**
    * boxes: [{removed, part:{value}, mrp:{value}}]; adjustments: [{part, mrp, delta, reason}]
    * lookupCode(part) -> code|null.   Returns rows sorted by part then MRP (Not Detected last).
    */
-  function groupBoxes(boxes, adjustments, lookupCode) {
+  function groupBoxes(boxes, adjustments, lookupCode, countOnly) {
     var map = {}, order = [];
     function row(part, mrp) {
       var key = part + '||' + (mrp == null ? 'ND' : mrp);
       if (!map[key]) {
-        map[key] = { part: part, code: part === NO_PART ? null : (lookupCode ? lookupCode(part) : null), mrp: mrp == null ? null : mrp, qty: 0, detected: 0, adjusted: 0, manualEdits: 0 };
+        map[key] = { part: part, code: (part === NO_PART || part === COUNT_ONLY) ? null : (lookupCode ? lookupCode(part) : null), mrp: mrp == null ? null : mrp, qty: 0, detected: 0, adjusted: 0, manualEdits: 0 };
         order.push(key);
       }
       return map[key];
     }
     (boxes || []).forEach(function (b) {
       if (b.removed) return;
-      var part = b.part && b.part.value ? normPart(b.part.value) : NO_PART;
-      var mrp = b.mrp && b.mrp.value != null && b.mrp.value !== '' ? Number(b.mrp.value) : null;
+      var part = countOnly ? COUNT_ONLY : (b.part && b.part.value ? normPart(b.part.value) : NO_PART);
+      var mrp = !countOnly && b.mrp && b.mrp.value != null && b.mrp.value !== '' ? Number(b.mrp.value) : null;
       var r = row(part, mrp);
       r.qty++; r.detected++;
       if ((b.part && b.part.src === 'manual') || (b.mrp && b.mrp.src === 'manual') || b.source === 'manual') r.manualEdits++;
@@ -273,7 +273,7 @@
   }
 
   return {
-    NO_PART: NO_PART, normPart: normPart, partKey: partKey, parseMRP: parseMRP, extractPartCandidates: extractPartCandidates,
+    NO_PART: NO_PART, COUNT_ONLY: COUNT_ONLY, normPart: normPart, partKey: partKey, parseMRP: parseMRP, extractPartCandidates: extractPartCandidates,
     confusionVariants: confusionVariants, matchMaster: matchMaster, groupBoxes: groupBoxes, totalQty: totalQty, mergeRows: mergeRows,
     safeText: safeText, parseCSV: parseCSV, toCSV: toCSV, validateMasterRows: validateMasterRows, iou: iou, nms: nms,
     hammingHex: hammingHex, bitsToHex: bitsToHex, toNumber: toNumber

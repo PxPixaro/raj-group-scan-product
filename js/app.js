@@ -1,7 +1,7 @@
 /* RAJ GROUP SCAN PRODUCT - application controller */
 (function () {
   'use strict';
-  var C = window.RGCore, DB = window.RGDB, X = window.RGExport, Det = window.RGDetector, OCR = window.RGOCR, Cam = window.RGCamera;
+  var C = window.RGCore, DB = window.RGDB, X = window.RGExport, Det = window.RGDetector, Gem = window.RGGemini, OCR = window.RGOCR, Cam = window.RGCamera;
   var $ = function (id) { return document.getElementById(id); };
   var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
 
@@ -15,11 +15,11 @@
   } };
   function t(k) { return (LANG[S.settings.lang] || LANG.en)[k] || LANG.en[k] || k; }
 
-  var S = { settings: { mode: 'auto', conf: 0.6, ocr: true, auto: false, lang: 'en' }, master: {}, sessions: [], curId: null, scan: null, view: 'home' };
+  var S = { mode: 'mrp', settings: { mode: 'auto', conf: 0.6, ocr: true, auto: false, lang: 'en', gem: false, gemKey: '', gemModel: 'gemini-2.5-flash' }, master: {}, sessions: [], curId: null, scan: null, view: 'home' };
 
   /* ---------- helpers ---------- */
   var toastT; function toast(m) { var e = $('toast'); e.textContent = m; e.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(function () { e.classList.remove('on'); }, 2600); }
-  function fmtMrp(v) { return v == null ? '<span class="badge b-warn">MRP NOT DETECTED</span>' : '₹' + Number(v).toLocaleString('en-IN', { maximumFractionDigits: 2 }); }
+  function fmtMrp(v, part) { if (part === C.COUNT_ONLY) return '—'; return v == null ? '<span class="badge b-warn">MRP NOT DETECTED</span>' : '₹' + Number(v).toLocaleString('en-IN', { maximumFractionDigits: 2 }); }
   function fmtTime(ts) { return new Date(ts).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }); }
   function lookupCode(p) { var r = S.master[C.partKey(p)]; return r ? r.code : null; }
   function curSession() { return S.sessions.find(function (s) { return s.id === S.curId; }) || null; }
@@ -72,7 +72,7 @@
     $('camera').classList.add('on'); $('camMsg').textContent = 'Requesting camera…'; camState.auto = S.settings.auto; syncCamButtons();
     try {
       var caps = await Cam.open($('video'));
-      $('camMsg').textContent = t('ready') + ' — place all boxes inside the frame';
+      $('camMsg').textContent = t('ready') + (S.mode === 'count' ? ' — all boxes inside the frame' : ' — boxes close enough that MRP stickers are readable');
       $('cTorch').classList.toggle('hidden', !caps.torch);
       var z = caps.zoom; $('zoomRow').classList.toggle('hidden', !z);
       if (z) { var zs = $('zoomWrap'); zs.min = z.min; zs.max = z.max; zs.step = z.step; zs.value = z.value; }
@@ -100,8 +100,8 @@
   function warn(msg, cls) { var d = document.createElement('div'); d.className = 'warn ' + (cls || ''); d.textContent = msg; $('warns').appendChild(d); }
 
   async function runScan(canvas) {
-    var sc = S.scan = { canvas: canvas, boxes: [], adjustments: [], time: Date.now(), zoom: 1, selected: null, draw: false, stop: false, saved: false, ocrBusy: false, hash: Cam.hash(canvas) };
-    show('review'); $('warns').innerHTML = ''; $('sheet').classList.add('hidden'); $('btnStopOcr').classList.add('hidden'); $('prog').style.width = '5%';
+    var sc = S.scan = { mode: S.mode, canvas: canvas, boxes: [], adjustments: [], time: Date.now(), zoom: 1, selected: null, draw: false, stop: false, saved: false, ocrBusy: false, hash: Cam.hash(canvas) };
+    show('review'); $('warns').innerHTML = ''; $('sheet').classList.add('hidden'); $('btnStopOcr').classList.add('hidden'); $('btnBatch').classList.toggle('hidden', S.mode === 'count'); $('prog').style.width = '5%';
     setStage('capturing', 8); fitView(); drawAll();
     sc.quality = Cam.quality(canvas);
     if (sc.quality.issues.indexOf('blur') >= 0) warn('The photo looks blurred (sharpness ' + sc.quality.sharpness + '). Retake a steadier photo for reliable counting and OCR.', 'bad');
@@ -111,17 +111,48 @@
     var sc0 = sc;
     setStage('detecting', 15);
     try {
-      var det = await Det.detect(canvas, { mode: S.settings.mode });
+      var det = null;
+      if (cloudOn()) {
+        try {
+          $('stage').textContent = 'Detecting Product Boxes (Gemini AI)…';
+          var gb = await Gem.detectBoxes(gemCfg(), canvas); gb = Det.readingOrder(gb);
+          det = { boxes: gb, engine: 'gemini:' + S.settings.gemModel, experimental: false, cloud: true }; sc.cloud = true;
+        } catch (e) { warn('Gemini failed (' + e.message + '). Using the on-device detector instead.', 'bad'); }
+      }
+      if (!det) det = await Det.detect(canvas, { mode: S.settings.mode });
       if (S.scan !== sc0) return;
       sc.engine = det.engine; sc.experimental = det.experimental;
       sc.boxes = det.boxes.map(function (d, i) { return { id: i + 1, n: i + 1, x: d.x, y: d.y, w: d.w, h: d.h, conf: d.conf, source: 'ai', split: d.split, part: { value: '', src: 'ai' }, mrp: { value: null, src: 'ai' } }; });
     } catch (e) { warn('Detection failed: ' + e.message, 'bad'); setStage('verify', 100); return; }
-    $('engineTag').textContent = det.experimental ? 'Experimental detector' : 'Model: ' + det.engine.replace('onnx:', '');
+    $('engineTag').textContent = det.cloud ? 'Gemini AI (cloud)' : det.experimental ? 'Experimental detector' : 'Model: ' + det.engine.replace('onnx:', '');
+    if (det.cloud) warn('Counted by Gemini AI (cloud). It is not validated either: compare the numbered boxes with the photo.');
     setStage('counting', 30); drawAll(); updateLive();
     if (det.experimental) warn('No trained RAJ GROUP box model is installed, so the built-in EXPERIMENTAL detector was used. It is not validated: check every numbered box, and add or remove boxes before confirming.');
     if (!sc.boxes.length) { warn(t('noBoxes'), 'bad'); setStage('verify', 100); return; }
     if (sc.boxes.some(function (b) { return b.split; })) warn('Some touching boxes were split automatically. Verify those boxes (orange).');
-    if (S.settings.ocr) await readAllLabels(sc); else finishScan(sc);
+    if (sc.mode === 'count') { finishScan(sc); return; }
+    if (sc.cloud) await readAllLabelsCloud(sc); else if (S.settings.ocr) await readAllLabels(sc); else finishScan(sc);
+  }
+
+  function cloudOn() { return S.settings.gem && S.settings.gemKey; }
+  function gemCfg() { return { key: S.settings.gemKey, model: S.settings.gemModel || 'gemini-2.5-flash' }; }
+  function applyGem(b, r) {
+    b.ocrDone = true; b.rawText = '';
+    if (b.part.src !== 'manual') {
+      if (r && r.part) { var m = C.matchMaster(r.part, S.master); b.part = { value: m.status === 'exact' ? m.part : r.part, conf: 0.8, src: 'ai', raw: r.part, status: m.status === 'exact' ? 'ok' : m.status === 'suggested' ? 'suggest' : m.status === 'ambiguous' ? 'check' : 'unmapped' }; if (m.status === 'suggested') { b.part.suggestion = m.part; b.note = 'Read "' + r.part + '", resembles master part ' + m.part; } if (m.status === 'ambiguous') b.part.options = m.options; }
+      else b.part = { value: '', src: 'ai', status: 'none' };
+    }
+    if (b.mrp.src !== 'manual') b.mrp = r && r.mrp != null ? { value: r.mrp, conf: 0.8, src: 'ai' } : { value: null, conf: 0, src: 'ai' };
+    if (r && !r.readable) b.tooSmall = true;
+  }
+  async function readAllLabelsCloud(sc) {
+    var list = sc.boxes.filter(function (b) { return !b.removed && !b.ocrDone; });
+    try {
+      setStage('reading', 40);
+      var res = await Gem.readLabels(gemCfg(), sc.canvas, list, function (d, n) { $('stage').textContent = t('reading') + ' — Gemini (' + d + '/' + n + ')'; $('prog').style.width = (40 + 50 * d / n) + '%'; });
+      list.forEach(function (b, i) { applyGem(b, res[i]); });
+    } catch (e) { warn('Gemini label reading failed: ' + e.message + '. Trying on-device OCR…', 'bad'); sc.cloud = false; if (S.settings.ocr) { await readAllLabels(sc); return; } }
+    drawAll(); updateLive(); if (S.scan === sc) finishScan(sc);
   }
 
   async function readAllLabels(sc) {
@@ -139,6 +170,7 @@
     if (S.scan === sc) finishScan(sc, sc.stop);
   }
   async function readOne(sc, b) {
+    if (sc.cloud) { var rr = await Gem.readLabels(gemCfg(), sc.canvas, [b]); applyGem(b, rr[0]); return; }
     var r = await OCR.readBox(sc.canvas, b, S.master);
     b.ocrDone = true; b.tooSmall = r.tooSmall; b.rawText = r.text;
     if (b.part.src !== 'manual') b.part = r.part;
@@ -160,6 +192,7 @@
     if (b.removed) return 'removed';
     if (b.verified) return 'ok';
     var thr = S.settings.conf;
+    if (S.scan && S.scan.mode === 'count') return b.conf >= thr && !b.split ? 'ok' : 'low';
     if (!b.ocrDone && b.part.src !== 'manual') return b.conf >= thr && !b.split ? 'ok' : 'low';
     if (b.part.src === 'manual' && b.part.value) return b.conf >= thr || b.source === 'manual' ? 'ok' : 'low';
     if (b.ocrDone && !b.part.value && b.mrp.value == null) return 'bad';
@@ -222,14 +255,16 @@
     if (b.part.suggestion) chips += '<button class="btn sm ghost" data-use="' + esc(b.part.suggestion) + '">Use master part ' + esc(b.part.suggestion) + '</button> ';
     (b.part.options || []).forEach(function (o) { chips += '<button class="btn sm ghost" data-use="' + esc(o) + '">' + esc(o) + '</button> '; });
     (b.part.alternatives || []).forEach(function (o) { chips += '<button class="btn sm ghost" data-use="' + esc(o) + '">' + esc(o) + '</button> '; });
+    var cnt = sc.mode === 'count';
     sh.innerHTML = '<div class="row sp"><b>Box ' + String(b.n).padStart(2, '0') + ' <span class="badge ' + (st === 'ok' ? 'b-ok' : st === 'bad' ? 'b-bad' : 'b-warn') + '">' + (b.removed ? 'REMOVED' : st === 'ok' ? 'OK' : st === 'bad' ? 'UNREADABLE' : 'VERIFY') + '</span>' + (b.source === 'manual' ? ' <span class="badge b-info">manual</span>' : '') + '</b><button class="btn sm ghost" id="shClose">✕</button></div>' +
       '<div class="muted">Detection ' + Math.round(b.conf * 100) + '%' + (b.part.conf != null && b.part.value ? ' · part OCR ' + Math.round(b.part.conf * 100) + '%' : '') + (b.tooSmall ? ' · label too small — take a closer photo' : '') + (b.note ? '<br>' + esc(b.note) : '') + '</div>' +
-      '<div class="row"><div style="flex:2;min-width:140px"><label>Company Part Number</label><input id="shPart" value="' + esc(b.part.value) + '"></div><div style="flex:1;min-width:100px"><label>MRP ₹</label><input id="shMrp" inputmode="decimal" value="' + (b.mrp.value == null ? '' : b.mrp.value) + '"></div></div>' +
-      (chips ? '<div style="margin-top:6px">' + chips + '</div>' : '') +
+      (cnt ? '' : '<div class="row"><div style="flex:2;min-width:140px"><label>Company Part Number</label><input id="shPart" value="' + esc(b.part.value) + '"></div><div style="flex:1;min-width:100px"><label>MRP ₹</label><input id="shMrp" inputmode="decimal" value="' + (b.mrp.value == null ? '' : b.mrp.value) + '"></div></div>') +
+      (chips && !cnt ? '<div style="margin-top:6px">' + chips + '</div>' : '') +
       '<div class="row" style="margin-top:8px"><button class="btn sm" id="shApply">Save &amp; mark verified</button><button class="btn sm ghost" id="shReread">Re-read label</button><button class="btn sm ' + (b.removed ? 'ghost' : 'red') + '" id="shRemove">' + (b.removed ? 'Restore box' : 'Remove box') + '</button></div>';
     $('shClose').onclick = function () { sc.selected = null; drawAll(); renderSheet(); };
     sh.querySelectorAll('[data-use]').forEach(function (e) { e.onclick = function () { $('shPart').value = e.dataset.use; }; });
-    $('shApply').onclick = function () {
+    if (cnt) { $('shApply').remove(); $('shReread').remove(); }
+    else $('shApply').onclick = function () {
       var pv = C.normPart($('shPart').value), mv = $('shMrp').value.trim(), mn = mv === '' ? null : C.toNumber(mv);
       if (mv !== '' && (mn == null || mn <= 0)) { toast('Enter MRP as a number'); return; }
       if (pv !== (b.part.value || '')) b.part = { value: pv, conf: 1, src: 'manual', status: 'manual' }; else if (pv) b.part.src = b.part.src === 'ai' ? 'manual' : b.part.src;
@@ -237,7 +272,7 @@
       b.verified = true; b.edited = true; drawAll(); updateLive(); renderSheet(); toast('Box ' + b.n + ' saved');
     };
     $('shRemove').onclick = function () { b.removed = !b.removed; b.edited = true; drawAll(); updateLive(); renderSheet(); };
-    $('shReread').onclick = async function () {
+    if (!cnt) $('shReread').onclick = async function () {
       $('shReread').disabled = true; $('shReread').textContent = 'Reading…';
       try { await OCR.init(); b.part = { value: '', src: 'ai' }; b.mrp = { value: null, src: 'ai' }; b.verified = false; await readOne(sc, b); } catch (e) { toast('OCR failed: ' + e.message); }
       drawAll(); updateLive(); renderSheet();
@@ -245,7 +280,7 @@
   }
 
   /* ---------- result ---------- */
-  function currentRows() { var sc = S.scan; return C.groupBoxes(sc.boxes, sc.adjustments, lookupCode); }
+  function currentRows() { var sc = S.scan; return C.groupBoxes(sc.boxes, sc.adjustments, lookupCode, sc.mode === 'count'); }
   function pendingCount(sc) { return sc.boxes.filter(function (b) { var s = statusOf(b); return s === 'low' || s === 'bad'; }).length; }
   function renderResult() {
     var sc = S.scan; if (!sc) return show('home');
@@ -253,19 +288,20 @@
     var parts = {}; rows.forEach(function (r) { if (r.part !== C.NO_PART) parts[r.part] = 1; });
     var unread = act.filter(function (b) { return !b.part.value; }).length, pend = pendingCount(sc), edits = sc.boxes.some(function (b) { return b.edited || b.removed; }) || sc.adjustments.length;
     $('rTotal').textContent = total; $('rParts').textContent = Object.keys(parts).length; $('rGroups').textContent = rows.length; $('rUnread').textContent = unread; $('rVerify').textContent = pend;
+    if (sc.mode === 'count') { $('rParts').textContent = '—'; $('rGroups').textContent = '—'; $('rUnread').textContent = '—'; }
     $('rTime').textContent = fmtTime(sc.time);
     $('rStatus').textContent = sc.saved ? 'Confirmed & added to session' : pend ? 'Verification required' : edits ? 'Ready to confirm (includes manual corrections)' : 'Ready to confirm (AI result, no flags)';
     var w = $('rWarns'); w.innerHTML = '';
     function rw(m, c) { w.insertAdjacentHTML('beforeend', '<div class="warn ' + (c || '') + '">' + esc(m) + '</div>'); }
     if (pend) rw(pend + ' box(es) still need verification. Open Edit Result and check orange/red boxes.');
     if (sc.experimental) rw('Counted with the experimental detector — not a validated count.', 'bad');
-    if (unread) rw(unread + ' box(es) have no readable part number.');
+    if (unread && sc.mode !== 'count') rw(unread + ' box(es) have no readable part number.');
     if (sc.adjustments.length) rw('Manual quantity adjustments applied: ' + sc.adjustments.map(function (a) { return (a.delta > 0 ? '+' : '') + a.delta + ' (' + a.part + ': ' + a.reason + ')'; }).join('; '));
     var ids = act.length === total - sc.adjustments.reduce(function (s, a) { return s + a.delta; }, 0);
     $('rBody').innerHTML = rows.map(function (r, i) {
       return '<tr><td><b>' + esc(r.part) + '</b>' + (r.manualEdits ? '<span class="badge b-info">edited</span>' : '') + (r.adjusted ? '<span class="badge b-warn">adj ' + (r.adjusted > 0 ? '+' : '') + r.adjusted + '</span>' : '') + '</td>' +
-        '<td>' + (r.part === C.NO_PART ? '—' : r.code ? esc(r.code) : '<span class="badge b-warn">PRODUCT CODE NOT MAPPED</span> <button class="btn sm ghost" data-map="' + i + '">Map</button>') + '</td>' +
-        '<td class="q">' + r.qty + ' <button class="btn sm ghost" data-adj="' + i + '" title="Adjust quantity">±</button></td><td class="n">' + fmtMrp(r.mrp) + '</td></tr>';
+        '<td>' + ((r.part === C.NO_PART || r.part === C.COUNT_ONLY) ? '—' : r.code ? esc(r.code) : '<span class="badge b-warn">PRODUCT CODE NOT MAPPED</span> <button class="btn sm ghost" data-map="' + i + '">Map</button>') + '</td>' +
+        '<td class="q">' + r.qty + ' <button class="btn sm ghost" data-adj="' + i + '" title="Adjust quantity">±</button></td><td class="n">' + fmtMrp(r.mrp, r.part) + '</td></tr>';
     }).join('') + '<tr class="tot"><td>TOTAL</td><td></td><td class="q">' + total + '</td><td></td></tr>';
     document.querySelectorAll('[data-map]').forEach(function (e) { e.onclick = function () { mapProduct(rows[+e.dataset.map].part); }; });
     document.querySelectorAll('[data-adj]').forEach(function (e) { e.onclick = function () { adjust(rows[+e.dataset.adj]); }; });
@@ -308,7 +344,7 @@
   function renderSession() {
     var s = curSession(); $('sessEmpty').classList.toggle('hidden', !!s); $('sessBox').classList.toggle('hidden', !s); if (!s) return;
     var rows = sessionRows(s); $('sName').textContent = s.name; $('sSub').textContent = 'Started ' + fmtTime(s.created) + ' · ' + s.scans.length + ' scan(s)'; $('sTotal').textContent = C.totalQty(rows);
-    $('sBody').innerHTML = rows.map(function (r) { return '<tr><td><b>' + esc(r.part) + '</b></td><td>' + (r.code ? esc(r.code) : r.part === C.NO_PART ? '—' : '<span class="badge b-warn">PRODUCT CODE NOT MAPPED</span>') + '</td><td class="q">' + r.qty + '</td><td class="n">' + fmtMrp(r.mrp) + '</td></tr>'; }).join('') + '<tr class="tot"><td>TOTAL</td><td></td><td class="q">' + C.totalQty(rows) + '</td><td></td></tr>';
+    $('sBody').innerHTML = rows.map(function (r) { return '<tr><td><b>' + esc(r.part) + '</b></td><td>' + (r.code ? esc(r.code) : (r.part === C.NO_PART || r.part === C.COUNT_ONLY) ? '—' : '<span class="badge b-warn">PRODUCT CODE NOT MAPPED</span>') + '</td><td class="q">' + r.qty + '</td><td class="n">' + fmtMrp(r.mrp, r.part) + '</td></tr>'; }).join('') + '<tr class="tot"><td>TOTAL</td><td></td><td class="q">' + C.totalQty(rows) + '</td><td></td></tr>';
     $('sScans').innerHTML = s.scans.length ? s.scans.map(function (sc, i) { return '<div class="scanitem"><img src="' + esc(sc.thumb) + '" width="64" height="48" style="object-fit:cover;border-radius:6px" alt=""><div class="grow"><b>Scan ' + (i + 1) + ' · ' + sc.total + ' pcs</b>' + (sc.pending ? ' <span class="badge b-warn">' + sc.pending + ' unverified</span>' : '') + (sc.experimental ? ' <span class="badge b-warn">experimental</span>' : '') + '<div class="muted">' + fmtTime(sc.time) + ' · ' + esc(sc.groups.map(function (g) { return g.part + '×' + g.qty; }).join(', ')).slice(0, 90) + '</div></div><button class="btn sm ghost" data-del="' + i + '">Delete</button></div>'; }).join('') : '<span class="muted">No scans yet.</span>';
     document.querySelectorAll('[data-del]').forEach(function (e) { e.onclick = async function () { if (await confirmBox('Delete scan', 'Delete scan ' + (+e.dataset.del + 1) + ' from this session?', 'Delete')) { s.scans.splice(+e.dataset.del, 1); await saveSession(s); renderSession(); } }; });
   }
@@ -364,7 +400,7 @@
 
   /* ---------- settings / backup ---------- */
   async function renderSettings() {
-    $('setMode').value = S.settings.mode; $('setConf').value = S.settings.conf; $('setConfV').textContent = S.settings.conf; $('setOcr').checked = S.settings.ocr; $('setAuto').checked = S.settings.auto; $('setLang').value = S.settings.lang;
+    $('setMode').value = S.settings.mode; $('setConf').value = S.settings.conf; $('setConfV').textContent = S.settings.conf; $('setOcr').checked = S.settings.ocr; $('setAuto').checked = S.settings.auto; $('setGem').checked = S.settings.gem; $('setGemKey').value = S.settings.gemKey || ''; $('setGemModel').value = S.settings.gemModel || 'gemini-2.5-flash'; $('setLang').value = S.settings.lang;
     var st = await Det.status();
     $('setEngine').textContent = st.engine === 'onnx' ? 'Trained model loaded: ' + st.name + ' ' + st.version : 'No trained model installed (models/box-detector.onnx not found) → experimental built-in detector. See training/README.md.' + (st.error ? ' Model error: ' + st.error : '');
   }
@@ -403,7 +439,9 @@
   function wire() {
     document.querySelectorAll('[data-go]').forEach(function (e) { e.onclick = function () { show(e.dataset.go); }; });
     $('btnBack').onclick = function () { closeCamera(); show('home'); };
-    $('btnScan').onclick = openCamera; $('btnUpload').onclick = function () { $('fileUpload').click(); };
+    $('btnScanCount').onclick = function () { S.mode = 'count'; openCamera(); }; $('btnScanMrp').onclick = function () { S.mode = 'mrp'; openCamera(); };
+    $('btnUploadCount').onclick = function () { S.mode = 'count'; $('fileUpload').click(); }; $('btnUploadMrp').onclick = function () { S.mode = 'mrp'; $('fileUpload').click(); };
+    $('btnRotate').onclick = function () { var sc = S.scan; if (!sc || sc.ocrBusy) return toast('Wait for label reading to finish or stop it first'); var c = sc.canvas, o = document.createElement('canvas'); o.width = c.height; o.height = c.width; var g = o.getContext('2d'); g.translate(o.width / 2, o.height / 2); g.rotate(Math.PI / 2); g.drawImage(c, -c.width / 2, -c.height / 2); runScan(o); };
     $('fileUpload').onchange = function (e) { fromFile(e.target.files[0]); e.target.value = ''; };
     $('cClose').onclick = closeCamera; $('cShot').onclick = shoot; $('cUpload').onclick = function () { $('fileUpload').click(); };
     $('cAuto').onclick = function () { camState.auto = !camState.auto; syncCamButtons(); };
@@ -444,6 +482,17 @@
     $('mExport').onclick = async function () { var wb = new ExcelJS.Workbook(), ws = wb.addWorksheet('Product Master'); ws.columns = [{ width: 26 }, { width: 28 }, { width: 36 }, { width: 14 }]; masterRows().forEach(function (r, i) { var row = ws.addRow(r.map(function (v, j) { return i && j < 3 ? C.safeText(v) : v === '' ? null : (i && j === 3 ? Number(v) : v); })); if (i) { row.getCell(1).numFmt = '@'; row.getCell(2).numFmt = '@'; } }); ws.getRow(1).font = { bold: true }; X.download(new Blob([await wb.xlsx.writeBuffer()], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), 'RAJ_GROUP_PRODUCT_MASTER_' + X.stamp() + '.xlsx'); };
     $('setMode').onchange = function (e) { S.settings.mode = e.target.value; saveSettings(); };
     $('setConf').oninput = function (e) { S.settings.conf = +e.target.value; $('setConfV').textContent = e.target.value; saveSettings(); };
+    $('setGem').onchange = async function (e) {
+      if (e.target.checked) {
+        if (!S.settings.gemKey) { e.target.checked = false; return toast('Paste your Gemini API key first'); }
+        var ok = await confirmBox('Send photos to Google?', 'With Gemini ON, every scan photo and the label crops are uploaded to Google servers for analysis. With a free key Google may use them to improve its products. Do not use this for confidential stock. Turn it on?', 'Yes, turn on');
+        if (!ok) { e.target.checked = false; return; }
+      }
+      S.settings.gem = e.target.checked; saveSettings();
+    };
+    $('setGemKey').onchange = function (e) { S.settings.gemKey = e.target.value.trim(); if (!S.settings.gemKey) S.settings.gem = false; saveSettings(); };
+    $('setGemModel').onchange = function (e) { S.settings.gemModel = e.target.value.trim() || 'gemini-2.5-flash'; saveSettings(); };
+    $('btnGemTest').onclick = async function () { var m = $('gemMsg'); m.textContent = 'Testing…'; try { S.settings.gemKey = $('setGemKey').value.trim(); S.settings.gemModel = $('setGemModel').value.trim() || 'gemini-2.5-flash'; saveSettings(); await Gem.testKey(gemCfg()); m.textContent = 'Key and model OK ✓'; } catch (err) { m.textContent = 'Failed: ' + err.message; } };
     $('setOcr').onchange = function (e) { S.settings.ocr = e.target.checked; saveSettings(); }; $('setAuto').onchange = function (e) { S.settings.auto = e.target.checked; saveSettings(); }; $('setLang').onchange = function (e) { S.settings.lang = e.target.value; saveSettings(); };
     $('btnOffline').onclick = prepareOffline; $('btnBackup').onclick = backup; $('btnRestore').onclick = function () { $('fileRestore').click(); }; $('fileRestore').onchange = function (e) { restore(e.target.files[0]); e.target.value = ''; };
     $('btnWipe').onclick = async function () { if (await confirmBox('Erase all local data', 'This permanently deletes the Product Master, all sessions and settings on this device. Download a backup first. Continue?', 'Erase everything')) { await DB.clear('master'); await DB.clear('sessions'); await DB.clear('kv'); S.master = {}; S.sessions = []; S.curId = null; toast('All local data erased'); show('home'); } };

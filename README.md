@@ -9,6 +9,7 @@ Everything runs in the browser; **photos never leave the device**; no backend, n
 |---|---|
 | Camera (rear, high-res still via ImageCapture, stability/blur check, auto-capture, torch, zoom, upload) | Implemented. **Not yet exercised on a real phone** |
 | Box detection | Two engines. (a) **Trained YOLO model via ONNX Runtime Web** — fully wired, **no model trained yet** (needs your photos, see `training/`). (b) **Built-in classical detector** (edge/region segmentation) — works on clean, separated boxes in tests, *experimental*, every box is flagged orange for verification. Do not rely on it for stock-taking until validated |
+| Gemini (optional cloud engine) | Settings → paste your own free API key + accept privacy notice. Counts boxes and reads label crops via Google Gemini. **Sends photos to Google.** Wiring tested only against a mocked response, not the real API |
 | OCR | Tesseract.js (vendored, offline-capable). Per-box crop; multi-pass (raw → contrast → binarised → rotated). Works on synthetic labels; real-sticker accuracy unmeasured |
 | MRP per box, grouping, "MRP NOT DETECTED" | Implemented, unit-tested |
 | Product Master (import xlsx/csv, CRUD, conflicts, export, template) | Implemented |
@@ -42,7 +43,7 @@ Brand colours were sampled from the logo: blue `#0a4fa8 / #0a78e6`, gold `#f5b80
 Local test: `python -m http.server 8000` then open `http://localhost:8000` (camera works on localhost).
 
 ## Using it
-Home → **SCAN PRODUCT** (or Upload Photo) → review numbered boxes (tap a box to edit part/MRP, remove it, re-read; *Add missed box* to
+Home → **SCAN BOXES** (count only) or **SCAN BOXES + MRP** (or the matching Upload buttons) → review numbered boxes (tap a box to edit part/MRP, remove it, re-read; *Add missed box* to
 draw one; *Same product for all boxes* for explicit single-product batches) → Result → **Confirm Scan** → session → **Export**.
 Import your Product Master first (columns: Company Part Number, Raj Group Product Code, Product Name, Reference MRP; template in `templates/`).
 Reference MRP never overwrites a MRP read from a box.
