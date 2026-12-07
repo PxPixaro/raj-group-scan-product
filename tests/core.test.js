@@ -82,3 +82,13 @@ test('adjustments merge into count-only and unread rows', () => {
     assert.strictEqual(rows[0].qty, 3);
   }
 });
+
+test('similar-box matcher finds every copy of the marked pattern and nothing else', () => {
+  const Sim = require('../js/similar.js');
+  const W = 200, H = 80, d = new Float32Array(W * H).fill(60);
+  let seed = 1; const rnd = () => (seed = (seed * 48271) % 2147483647) % 200;
+  const w = 30, h = 40, t = { w, h, d: Float32Array.from({ length: w * h }, rnd) };
+  for (const x0 of [10, 70, 130]) for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) d[(y + 20) * W + x0 + x] = t.d[y * w + x];
+  const hits = Sim.dedupe(Sim.match({ w: W, h: H, d }, t, 0.55)).map(a => a.x).sort((a, b) => a - b);
+  assert.deepStrictEqual(hits, [10, 70, 130]);
+});

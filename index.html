@@ -42,6 +42,7 @@
   <div id="warns"></div>
   <div class="row" style="margin-bottom:6px">
     <button class="btn sm ghost" id="zOut">&minus;</button><button class="btn sm ghost" id="zIn">+</button><button class="btn sm ghost" id="zFit">Fit</button>
+    <button class="btn sm gold" id="btnLike">Ek box se sab ginein</button>
     <button class="btn sm ghost" id="btnAddBox">+ Add missed box</button>
     <button class="btn sm ghost" id="btnStopOcr">Stop reading labels</button>
     <button class="btn sm ghost" id="btnRotate">⟳ Rotate photo</button>
@@ -112,18 +113,12 @@
 <section class="view" id="v-settings">
   <h2>Settings</h2>
   <div class="card"><b>Detection engine</b><div class="muted" id="setEngine">checking…</div>
-    <label>Mode</label><select id="setMode"><option value="auto">Auto (trained model if installed, else experimental)</option><option value="classical">Experimental built-in detector only</option></select>
+    <label>Mode</label><select id="setMode"><option value="auto">Auto (trained model if installed, else match one box)</option><option value="classical">Experimental built-in detector only</option></select>
     <label>Green threshold: box confidence ≥ <span id="setConfV"></span></label><input type="range" id="setConf" min="0.3" max="0.9" step="0.05">
     <label><input type="checkbox" id="setOcr" style="width:auto"> Read part numbers &amp; MRP automatically after counting</label>
     <label><input type="checkbox" id="setAuto" style="width:auto"> Auto Capture when the camera is steady (about 1.5 s)</label>
     <label>Language</label><select id="setLang"><option value="en">English</option></select><div class="muted">Hindi / Gujarati can be added in <code>js/app.js</code> (LANG table).</div>
   </div>
-  <div class="card"><b>Gemini AI (optional, cloud)</b><div class="muted">Much better at counting white boxes and reading tiny MRP stickers. <b>When ON, your photos and label crops are sent to Google.</b> With a free key Google may use them to improve its products. Leave OFF for confidential stock.</div>
-    <label><input type="checkbox" id="setGem" style="width:auto"> Use Gemini (counting; for labels only when on-device OCR fails)</label>
-    <label>Your Gemini API key (kept only in this browser)</label><input id="setGemKey" type="password" autocomplete="off" placeholder="paste key from aistudio.google.com/apikey">
-    <label>Describe your product boxes (helps Gemini ignore calculators, stickers…)</label><input id="setGemHint" placeholder="e.g. white cardboard ink-cartridge boxes with a hang tab">
-    <label>Model name</label><input id="setGemModel" placeholder="gemini-3.5-flash-lite">
-    <div class="row" style="margin-top:8px"><button class="btn sm" id="btnGemTest">Test key</button><span class="muted" id="gemMsg"></span></div></div>
   <div class="card"><b>Offline use</b><div class="muted">The app, OCR engine and English OCR data are served from this site and cached by the browser. An internet connection is needed once, to load them. A trained detection model (if installed) is cached the same way.</div><div class="row" style="margin-top:8px"><button class="btn sm" id="btnOffline">Prepare offline use</button><span class="muted" id="offlineMsg"></span></div></div>
   <div class="card"><b>Backup &amp; restore</b><div class="muted">Data is stored only in this browser on this device. Clearing browser data or uninstalling the app deletes it. Back up regularly.</div><div class="row" style="margin-top:8px"><button class="btn sm" id="btnBackup">Download backup (.json)</button><button class="btn sm alt" id="btnRestore">Restore backup</button><button class="btn sm red" id="btnWipe">Erase all local data</button></div><input type="file" id="fileRestore" accept=".json" class="hidden"></div>
   <div class="card"><b>Privacy</b><div class="muted">Photos are processed on this device and are never uploaded. No analytics or tracking. The camera is released as soon as you leave the camera screen. Third-party licences: <a href="THIRD_PARTY_LICENSES.md">THIRD_PARTY_LICENSES.md</a></div></div>
@@ -154,7 +149,7 @@
 <script src="js/detector.js"></script>
 <script src="js/ocr.js"></script>
 <script src="js/camera.js"></script>
-<script src="js/gemini.js"></script>
+<script src="js/similar.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>

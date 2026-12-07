@@ -1,7 +1,7 @@
 /* RAJ GROUP SCAN PRODUCT - application controller */
 (function () {
   'use strict';
-  var C = window.RGCore, DB = window.RGDB, X = window.RGExport, Det = window.RGDetector, Gem = window.RGGemini, OCR = window.RGOCR, Cam = window.RGCamera;
+  var C = window.RGCore, DB = window.RGDB, X = window.RGExport, Det = window.RGDetector, Sim = window.RGSimilar, OCR = window.RGOCR, Cam = window.RGCamera;
   var $ = function (id) { return document.getElementById(id); };
   var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
 
@@ -15,7 +15,7 @@
   } };
   function t(k) { return (LANG[S.settings.lang] || LANG.en)[k] || LANG.en[k] || k; }
 
-  var S = { mode: 'mrp', settings: { mode: 'auto', conf: 0.6, ocr: true, auto: false, lang: 'en', gem: false, gemKey: '', gemModel: 'gemini-3.5-flash-lite', gemHint: '' }, master: {}, sessions: [], curId: null, scan: null, view: 'home' };
+  var S = { mode: 'mrp', settings: { mode: 'auto', conf: 0.6, ocr: true, auto: false, lang: 'en' }, master: {}, sessions: [], curId: null, scan: null, view: 'home' };
 
   /* ---------- helpers ---------- */
   var toastT; function toast(m) { var e = $('toast'); e.textContent = m; e.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(function () { e.classList.remove('on'); }, 2600); }
@@ -112,19 +112,13 @@
   function setStage(k, pct) { $('stage').textContent = t(k); if (pct != null) $('prog').style.width = pct + '%'; }
   function warn(msg, cls) { var d = document.createElement('div'); d.className = 'warn ' + (cls || ''); d.textContent = msg; $('warns').appendChild(d); }
 
-  async function detectFrame(canvas, cloud) {
-    if (!cloud) return Det.detect(canvas, { mode: S.settings.mode });
-    var gb = await Gem.detectBoxes(gemCfg(), canvas, S.settings.gemHint), skipped = gb.skipped; gb = Det.readingOrder(gb); gb.skipped = skipped;
-    return { boxes: gb, engine: 'gemini:' + S.settings.gemModel, experimental: false, cloud: true };
-  }
   /** Count every frame and keep the one with the middle count, so one bad frame cannot decide the result. */
-  async function detectBest(frames, cloud) {
-    var res = [], err = null;
+  async function detectBest(frames) {
+    var res = [];
     for (var i = 0; i < frames.length; i++) {
-      if (frames.length > 1) $('stage').textContent = t('detecting') + ' — frame ' + (i + 1) + '/' + frames.length + (cloud ? ' (Gemini AI)' : '');
-      try { res.push({ det: await detectFrame(frames[i], cloud), canvas: frames[i] }); } catch (e) { err = e; }
+      if (frames.length > 1) $('stage').textContent = t('detecting') + ' — frame ' + (i + 1) + '/' + frames.length;
+      res.push({ det: await Det.detect(frames[i], { mode: S.settings.mode }), canvas: frames[i] });
     }
-    if (!res.length) throw err;
     var counts = res.map(function (r) { return r.det.boxes.length; }), mid = median(counts), pick = res.find(function (r) { return r.det.boxes.length === mid; });
     pick.counts = counts; return pick;
   }
@@ -141,14 +135,15 @@
     var sc0 = sc;
     setStage('detecting', 15);
     try {
-      var frames = [canvas].concat(extra || []), pick = null;
-      if (cloudOn()) {
-        try { $('stage').textContent = 'Detecting Product Boxes (Gemini AI)…'; pick = await detectBest(frames, true); sc.cloud = true; }
-        catch (e) { warn('Gemini failed (' + e.message + '). Using the on-device detector instead.', 'bad'); }
+      // No trained model: do not guess. The user marks one box and every similar box is found.
+      if (S.settings.mode !== 'classical' && (await Det.status()).engine !== 'onnx') {
+        if (S.scan !== sc0) return;
+        sc.engine = 'similar'; sc.experimental = false; $('engineTag').textContent = 'Match one box'; setStage('verify', 100); $('stage').textContent = 'Ek box par chaukor banayein'; updateLive(); drawMode(sc, 'like');
+        warn('Photo par ek poore box ke chaaron taraf ungli se chaukor banayein. Waise saare box apne aap gine jayenge. Doosra product ho to “Ek box se sab ginein” dobara dabayein.', 'ok');
+        return;
       }
-      if (!pick) pick = await detectBest(frames, false);
+      var pick = await detectBest([canvas].concat(extra || []));
       var det = pick.det; canvas = sc.canvas = pick.canvas; sc.hash = Cam.hash(canvas); sizeCanvas();
-      if (det.boxes.skipped && det.boxes.skipped.length) warn('Gemini ignored non-product objects: ' + det.boxes.skipped.slice(0, 6).join(', ') + '.');
       if (pick.counts.length > 1) {
         if (pick.counts.every(function (n) { return n === pick.counts[0]; })) warn('Live scan: all ' + pick.counts.length + ' frames counted ' + pick.counts[0] + '. Still check the numbered boxes.', 'ok');
         else warn('Live scan frames did not agree (' + pick.counts.join(', ') + '). Check every box, or scan again.', 'bad');
@@ -158,14 +153,13 @@
       sc.boxes = det.boxes.map(function (d, i) { return { id: i + 1, n: i + 1, x: d.x, y: d.y, w: d.w, h: d.h, conf: d.conf, source: 'ai', split: d.split, part: { value: '', src: 'ai' }, mrp: { value: null, src: 'ai' } }; });
     } catch (e) { warn('Detection failed: ' + e.message, 'bad'); setStage('verify', 100); return; }
     flagOutliers(sc);
-    $('engineTag').textContent = det.cloud ? 'Gemini AI (cloud)' : det.experimental ? 'Experimental detector' : 'Model: ' + det.engine.replace('onnx:', '');
-    if (det.cloud) warn('Counted by Gemini AI (cloud). It is not validated either: compare the numbered boxes with the photo.');
+    $('engineTag').textContent = det.experimental ? 'Experimental detector' : 'Model: ' + det.engine.replace('onnx:', '');
     setStage('counting', 30); drawAll(); updateLive();
     if (det.experimental) warn('No trained RAJ GROUP box model is installed, so the built-in EXPERIMENTAL detector was used. It is not validated: check every numbered box, and add or remove boxes before confirming.');
     if (!sc.boxes.length) { warn(t('noBoxes'), 'bad'); setStage('verify', 100); return; }
     if (sc.boxes.some(function (b) { return b.split; })) warn('Some touching boxes were split automatically. Verify those boxes (orange).');
     if (sc.mode === 'count') { finishScan(sc); return; }
-    if (sc.cloud) await readAllLabelsCloud(sc); else if (S.settings.ocr) await readAllLabels(sc); else finishScan(sc);
+    if (S.settings.ocr) await readAllLabels(sc); else finishScan(sc);
   }
 
   function median(a) { a = a.slice().sort(function (x, y) { return x - y; }); return a.length ? a[Math.floor(a.length / 2)] : 0; }
@@ -181,42 +175,27 @@
     sc.boxes.forEach(function (b) { if (b.removed || b === ref) return; var a = b.w * b.h / ra, q = (b.w / b.h) / rr; if (a < 0.5 || a > 2 || q < 0.65 || q > 1.55) { b.removed = true; b.edited = true; gone++; } });
     return gone;
   }
-  function cloudOn() { return S.settings.gem && S.settings.gemKey; }
-  function gemCfg() { return { key: S.settings.gemKey, model: S.settings.gemModel || 'gemini-3.5-flash-lite', onModel: function (m) { S.settings.gemModel = m; saveSettings(); toast('Gemini model updated to ' + m); } }; }
-  function applyGem(b, r) {
-    b.ocrDone = true; b.rawText = '';
-    if (b.part.src !== 'manual' && b.part.status !== 'ok') {
-      if (r && r.part) { var m = C.matchMaster(r.part, S.master); b.part = { value: m.status === 'exact' ? m.part : r.part, conf: 0.8, src: 'ai', raw: r.part, status: m.status === 'exact' ? 'ok' : m.status === 'suggested' ? 'suggest' : m.status === 'ambiguous' ? 'check' : 'unmapped' }; if (m.status === 'suggested') { b.part.suggestion = m.part; b.note = 'Read "' + r.part + '", resembles master part ' + m.part; } if (m.status === 'ambiguous') b.part.options = m.options; }
-      else b.part = { value: '', src: 'ai', status: 'none' };
-    }
-    if (b.mrp.src !== 'manual' && (b.mrp.value == null || (b.mrp.conf < 0.5 && r && r.mrp != null))) b.mrp = r && r.mrp != null ? { value: r.mrp, conf: 0.8, src: 'ai' } : { value: null, conf: 0, src: 'ai' };
-    if (r && !r.readable) b.tooSmall = true;
+  function drawMode(sc, kind) {
+    sc.draw = !!kind; sc.drawKind = kind || null; $('viewBox').classList.toggle('draw', sc.draw);
+    $('btnAddBox').textContent = kind === 'add' ? 'Drag on the photo… (tap to cancel)' : '+ Add missed box';
+    $('btnLike').textContent = kind === 'like' ? 'Ab ek box par chaukor banayein… (cancel)' : 'Ek box se sab ginein';
   }
-  /** Hybrid: read every label on the device first (free, private); send ONLY the boxes it could not read well to Gemini. */
-  async function readAllLabelsCloud(sc) {
-    var list = sc.boxes.filter(function (b) { return !b.removed && !b.ocrDone; }), need = [], i;
-    sc.ocrBusy = true; sc.stop = false; $('btnStopOcr').classList.remove('hidden');
+  /** Replace detector guesses with every region that looks like the marked box. Earlier matches and hand-added boxes stay. */
+  async function countLike(sc, r) {
+    sc.ocrBusy = true; $('stage').textContent = 'Waise box dhoondh rahe hain…';
     try {
-      $('stage').textContent = 'Loading OCR engine…'; await OCR.init();
-      for (i = 0; i < list.length; i++) {
-        if (S.scan !== sc) return;
-        if (sc.stop) break;
-        $('stage').textContent = t('reading') + ' — on device (' + (i + 1) + '/' + list.length + ')'; $('prog').style.width = (35 + 30 * i / list.length) + '%';
-        var r = await OCR.readBox(sc.canvas, list[i], S.master), b = list[i];
-        b.tooSmall = r.tooSmall; b.rawText = r.text; b.part = r.part; b.mrp = r.mrp; b.ocrDone = true;
-        if (!(b.part.status === 'ok' && b.mrp.value != null && !(b.mrp.conf < 0.5))) need.push(b);
-        drawAll(); updateLive();
-      }
-    } catch (e) { need = list.filter(function (b) { return !b.ocrDone; }); warn('On-device OCR problem (' + e.message + '). Sending unread boxes to Gemini.'); }
-    if (need.length && !sc.stop) {
-      try {
-        setStage('reading', 70);
-        var res = await Gem.readLabels(gemCfg(), sc.canvas, need, function (d, n) { $('stage').textContent = t('reading') + ' — Gemini for ' + n + ' hard box(es) (' + d + '/' + n + ')'; $('prog').style.width = (70 + 25 * d / n) + '%'; });
-        need.forEach(function (b, k) { applyGem(b, res[k]); b.gem = true; });
-      } catch (e) { warn('Gemini label reading failed: ' + e.message + '. Unread boxes stay empty — enter them by hand.', 'bad'); }
-    }
-    sc.ocrBusy = false; $('btnStopOcr').classList.add('hidden');
-    drawAll(); updateLive(); if (S.scan === sc) finishScan(sc, sc.stop);
+      var hits = await Sim.find(sc.canvas, r, function (p) { $('prog').style.width = Math.round(p * 100) + '%'; });
+      if (S.scan !== sc) return;
+      sc.boxes = sc.boxes.filter(function (b) { return b.source !== 'ai'; });
+      var n = sc.boxes.reduce(function (m, b) { return Math.max(m, b.n); }, 0), added = 0;
+      Det.readingOrder(hits).forEach(function (h) {
+        if (sc.boxes.some(function (b) { return !b.removed && Sim.dedupe([{ x: b.x, y: b.y, w: b.w, h: b.h, score: 2 }, h]).length < 2; })) return;
+        n++; added++; sc.boxes.push({ id: n, n: n, x: h.x, y: h.y, w: h.w, h: h.h, conf: h.score >= 0.7 ? 0.85 : 0.5, source: 'match', part: { value: '', src: 'ai' }, mrp: { value: null, src: 'ai' } });
+      });
+      toast(added + ' box mile'); if (added < 2) warn('Sirf ' + added + ' box mila. Box ke kinaaron tak sahi chaukor banayein, ya baaki “+ Add missed box” se jodein.');
+    } catch (e) { warn('Matching failed: ' + e.message, 'bad'); }
+    sc.ocrBusy = false; drawAll(); updateLive();
+    if (sc.mode !== 'count' && S.settings.ocr) await readAllLabels(sc); else finishScan(sc);
   }
   async function readAllLabels(sc) {
     sc.ocrBusy = true; sc.stop = false; $('btnStopOcr').classList.remove('hidden');
@@ -233,7 +212,6 @@
     if (S.scan === sc) finishScan(sc, sc.stop);
   }
   async function readOne(sc, b) {
-    if (sc.cloud) { var rr = await Gem.readLabels(gemCfg(), sc.canvas, [b]); applyGem(b, rr[0]); return; }
     var r = await OCR.readBox(sc.canvas, b, S.master);
     b.ocrDone = true; b.tooSmall = r.tooSmall; b.rawText = r.text;
     if (b.part.src !== 'manual') b.part = r.part;
@@ -303,8 +281,10 @@
     cv.addEventListener('pointerdown', function (ev) { if (!S.scan || !S.scan.draw) return; cv.setPointerCapture(ev.pointerId); start = imgPoint(ev); S.scan.rubber = { x: start.x, y: start.y, w: 0, h: 0 }; });
     cv.addEventListener('pointermove', function (ev) { if (!start) return; var p = imgPoint(ev); S.scan.rubber = { x: Math.min(start.x, p.x), y: Math.min(start.y, p.y), w: Math.abs(p.x - start.x), h: Math.abs(p.y - start.y) }; drawAll(); });
     cv.addEventListener('pointerup', async function () {
-      if (!start) return; var sc = S.scan, r = sc.rubber; start = null; sc.rubber = null; sc.draw = false; $('viewBox').classList.remove('draw'); $('btnAddBox').textContent = '+ Add missed box';
-      if (!r || r.w < 12 || r.h < 12) { drawAll(); return; }
+      if (!start) return; var sc = S.scan, r = sc.rubber, kind = sc.drawKind; start = null; sc.rubber = null;
+      if (!r || r.w < 12 || r.h < 12) { drawMode(sc, null); drawAll(); return; }
+      if (kind === 'like') { drawMode(sc, null); await countLike(sc, r); return; }
+      drawMode(sc, null);
       var n = sc.boxes.reduce(function (m, b) { return Math.max(m, b.n); }, 0) + 1;
       var b = { id: n, n: n, x: r.x, y: r.y, w: r.w, h: r.h, conf: 1, source: 'manual', part: { value: '', src: 'ai' }, mrp: { value: null, src: 'ai' } };
       sc.boxes.push(b); sc.selected = b; drawAll(); updateLive(); renderSheet(); toast('Box ' + n + ' added manually');
@@ -470,7 +450,7 @@
 
   /* ---------- settings / backup ---------- */
   async function renderSettings() {
-    $('setMode').value = S.settings.mode; $('setConf').value = S.settings.conf; $('setConfV').textContent = S.settings.conf; $('setOcr').checked = S.settings.ocr; $('setAuto').checked = S.settings.auto; $('setGem').checked = S.settings.gem; $('setGemKey').value = S.settings.gemKey || ''; $('setGemModel').value = S.settings.gemModel || 'gemini-3.5-flash-lite'; $('setGemHint').value = S.settings.gemHint || ''; $('setLang').value = S.settings.lang;
+    $('setMode').value = S.settings.mode; $('setConf').value = S.settings.conf; $('setConfV').textContent = S.settings.conf; $('setOcr').checked = S.settings.ocr; $('setAuto').checked = S.settings.auto; $('setLang').value = S.settings.lang;
     var st = await Det.status();
     $('setEngine').textContent = st.engine === 'onnx' ? 'Trained model loaded: ' + st.name + ' ' + st.version : 'No trained model installed (models/box-detector.onnx not found) → experimental built-in detector. See training/README.md.' + (st.error ? ' Model error: ' + st.error : '');
   }
@@ -525,7 +505,8 @@
     $('zOut').onclick = function () { S.scan.zoom = Math.max(1, S.scan.zoom / 1.5); sizeCanvas(); drawAll(); };
     $('zFit').onclick = function () { S.scan.zoom = 1; sizeCanvas(); drawAll(); };
     window.addEventListener('resize', function () { if (S.view === 'review') { sizeCanvas(); drawAll(); } });
-    $('btnAddBox').onclick = function () { var sc = S.scan; sc.draw = !sc.draw; $('viewBox').classList.toggle('draw', sc.draw); $('btnAddBox').textContent = sc.draw ? 'Drag on the photo… (tap to cancel)' : '+ Add missed box'; };
+    $('btnAddBox').onclick = function () { var sc = S.scan; drawMode(sc, sc.drawKind === 'add' ? null : 'add'); };
+    $('btnLike').onclick = function () { var sc = S.scan; if (sc.ocrBusy) return toast('Pehle label reading band karein'); drawMode(sc, sc.drawKind === 'like' ? null : 'like'); };
     $('btnOdd').onclick = async function () { var sc = S.scan, odd = sc.boxes.filter(function (b) { return b.outlier && !b.removed; }); if (!odd.length) return toast('No odd-sized items found'); odd.forEach(function (b) { b.removed = true; b.edited = true; }); drawAll(); updateLive(); toast(odd.length + ' item(s) removed - tap one to restore'); };
     $('btnStopOcr').onclick = function () { S.scan.stop = true; };
     $('btnAcceptAll').onclick = async function () { var sc = S.scan; if (!(await confirmBox('Mark all verified', 'Confirm that you have visually checked every numbered box against the photo?', 'Yes, verified'))) return; sc.boxes.forEach(function (b) { if (!b.removed) b.verified = true; }); drawAll(); updateLive(); };
@@ -554,18 +535,6 @@
     $('mExport').onclick = async function () { var wb = new ExcelJS.Workbook(), ws = wb.addWorksheet('Product Master'); ws.columns = [{ width: 26 }, { width: 28 }, { width: 36 }, { width: 14 }]; masterRows().forEach(function (r, i) { var row = ws.addRow(r.map(function (v, j) { return i && j < 3 ? C.safeText(v) : v === '' ? null : (i && j === 3 ? Number(v) : v); })); if (i) { row.getCell(1).numFmt = '@'; row.getCell(2).numFmt = '@'; } }); ws.getRow(1).font = { bold: true }; X.download(new Blob([await wb.xlsx.writeBuffer()], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), 'RAJ_GROUP_PRODUCT_MASTER_' + X.stamp() + '.xlsx'); };
     $('setMode').onchange = function (e) { S.settings.mode = e.target.value; saveSettings(); };
     $('setConf').oninput = function (e) { S.settings.conf = +e.target.value; $('setConfV').textContent = e.target.value; saveSettings(); };
-    $('setGem').onchange = async function (e) {
-      if (e.target.checked) {
-        if (!S.settings.gemKey) { e.target.checked = false; return toast('Paste your Gemini API key first'); }
-        var ok = await confirmBox('Send photos to Google?', 'With Gemini ON, every scan photo and the label crops are uploaded to Google servers for analysis. With a free key Google may use them to improve its products. Do not use this for confidential stock. Turn it on?', 'Yes, turn on');
-        if (!ok) { e.target.checked = false; return; }
-      }
-      S.settings.gem = e.target.checked; saveSettings();
-    };
-    $('setGemKey').onchange = function (e) { S.settings.gemKey = e.target.value.trim(); if (!S.settings.gemKey) S.settings.gem = false; saveSettings(); };
-    $('setGemHint').onchange = function (e) { S.settings.gemHint = e.target.value.trim().slice(0, 200); saveSettings(); };
-    $('setGemModel').onchange = function (e) { S.settings.gemModel = e.target.value.trim() || 'gemini-3.5-flash-lite'; saveSettings(); };
-    $('btnGemTest').onclick = async function () { var m = $('gemMsg'); m.textContent = 'Testing…'; try { S.settings.gemKey = $('setGemKey').value.trim(); S.settings.gemModel = $('setGemModel').value.trim() || 'gemini-3.5-flash-lite'; saveSettings(); var cfg = gemCfg(), msg = await Gem.testKey(cfg); $('setGemModel').value = S.settings.gemModel; m.textContent = msg + ' ✓'; } catch (err) { m.textContent = 'Failed: ' + err.message; } };
     $('setOcr').onchange = function (e) { S.settings.ocr = e.target.checked; saveSettings(); }; $('setAuto').onchange = function (e) { S.settings.auto = e.target.checked; saveSettings(); }; $('setLang').onchange = function (e) { S.settings.lang = e.target.value; saveSettings(); };
     $('btnOffline').onclick = prepareOffline; $('btnBackup').onclick = backup; $('btnRestore').onclick = function () { $('fileRestore').click(); }; $('fileRestore').onchange = function (e) { restore(e.target.files[0]); e.target.value = ''; };
     $('btnWipe').onclick = async function () { if (await confirmBox('Erase all local data', 'This permanently deletes the Product Master, all sessions and settings on this device. Download a backup first. Continue?', 'Erase everything')) { await DB.clear('master'); await DB.clear('sessions'); await DB.clear('kv'); S.master = {}; S.sessions = []; S.curId = null; toast('All local data erased'); show('home'); } };
@@ -574,7 +543,7 @@
   async function init() {
     wire();
     try {
-      var st = await DB.get('kv', 'settings'); if (st) Object.assign(S.settings, st);
+      var st = await DB.get('kv', 'settings'); if (st) { Object.assign(S.settings, st); if ('gemKey' in S.settings) { delete S.settings.gem; delete S.settings.gemKey; delete S.settings.gemModel; delete S.settings.gemHint; saveSettings(); } }
       (await DB.all('master')).forEach(function (r) { S.master[r.key] = r; });
       S.sessions = (await DB.all('sessions')).sort(function (a, b) { return b.created - a.created; });
       var cid = await DB.get('kv', 'curId'); if (cid && S.sessions.some(function (s) { return s.id === cid; })) S.curId = cid;

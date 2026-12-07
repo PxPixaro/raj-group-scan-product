@@ -9,7 +9,7 @@ Everything runs in the browser; **photos never leave the device**; no backend, n
 |---|---|
 | Camera (rear, high-res still via ImageCapture, stability/blur check, auto-capture, torch, zoom, upload) | Implemented. **Not yet exercised on a real phone** |
 | Box detection | Two engines. (a) **Trained YOLO model via ONNX Runtime Web** — fully wired, **no model trained yet** (needs your photos, see `training/`). (b) **Built-in classical detector** (edge/region segmentation) — works on clean, separated boxes in tests, *experimental*, every box is flagged orange for verification. Do not rely on it for stock-taking until validated |
-| Gemini (optional cloud engine) | Settings → paste your own free API key + accept privacy notice. Counts boxes and reads label crops via Google Gemini. **Sends photos to Google.** Wiring tested only against a mocked response, not the real API |
+| Match one box (default without a trained model) | Mark one box on the photo; every box that looks like it is counted, on-device. Same product, same side, similar size. Not validated on real stock |
 | OCR | Tesseract.js (vendored, offline-capable). Per-box crop; multi-pass (raw → contrast → binarised → rotated). Works on synthetic labels; real-sticker accuracy unmeasured |
 | MRP per box, grouping, "MRP NOT DETECTED" | Implemented, unit-tested |
 | Product Master (import xlsx/csv, CRUD, conflicts, export, template) | Implemented |
@@ -63,7 +63,6 @@ photos of fewer boxes. Counting needs the trained model for dependable results o
 Licences: `THIRD_PARTY_LICENSES.md`. Tests: `node --test tests/` and `tests/TEST_REPORT.md`.
 
 ## Live scan and stacked boxes
-- The yellow camera button runs a **live scan** (about 6 seconds): the 3 sharpest frames are counted and the middle count is used; you are warned when frames disagree. With Gemini ON this is 3 detection calls per scan.
+- The yellow camera button runs a **live scan** (about 6 seconds): the 3 sharpest frames are counted and the middle count is used; you are warned when frames disagree.
 - A camera cannot see boxes that are behind other boxes. On the result screen enter **how many deep** the stack is; the total becomes front count × depth and is recorded as a user entry. Use ± for a partly filled back line.
 - For MRP scans, place every box with its MRP side facing the camera.
-- With Gemini ON, a label goes to Gemini only when on-device OCR cannot read it confidently.

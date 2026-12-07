@@ -37,3 +37,6 @@ detector and again after training a model.
 ## Update 2026-12-06 (after first phone test)
 Real phone screenshots (kept private, not in this repo) showed the built-in detector picks text blocks, not white boxes: **the on-device detector is not usable on real white cartons.** Zero-shot OWL-ViT (transformers.js, 127-600 MB) was tried in the browser pane and failed to load (unsupported ONNX op), so it was dropped.
 Added: Gemini prompt that must classify each object (`is_product_box`) so calculators/stickers are excluded; size-outlier flagging + "Remove odd-sized items"; "Keep only boxes like this" (select one real box); minimum-size filter in the local detector. Verified only against a **mocked** Gemini response.
+
+## Match one box (v7, Gemini removed)
+One marked box, hand-picked rectangle, in the browser pane: synthetic 25-box image 25/25; two private phone-screenshot crops 4/4 (two different marked boxes) and 2/2, no extra hits. This is a very small test, not an accuracy figure.
