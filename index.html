@@ -69,6 +69,7 @@
     <div class="stat"><b id="rVerify">0</b><span>Need verification</span></div>
     <div class="stat" style="grid-column:span 2"><b id="rTime" style="font-size:15px">-</b><span id="rStatus">Scan status</span></div>
   </div>
+  <div class="card"><label for="rDepth"><b>Peeche kitni line hai?</b> (aage wali line mila kar)</label><input id="rDepth" type="number" inputmode="numeric" min="1" max="50" step="1" value="1"><div class="muted"><span id="rFront"></span>. Peeche ke box camera ko nahi dikhte: yeh number aapka hai, aur maana jaata hai ki peeche wahi product aur MRP hai.</div></div>
   <div id="rWarns"></div>
   <div class="tblwrap"><table><thead><tr><th>Company Part Number</th><th>Raj Group Product Code</th><th class="n">Quantity</th><th class="n">MRP</th></tr></thead><tbody id="rBody"></tbody></table></div>
   <div class="row" style="margin-top:12px">
@@ -136,9 +137,10 @@
   <video id="video" playsinline muted></video>
   <div id="guide"></div>
   <div id="camMsg">Camera Ready</div>
+  <div id="camHint"></div>
   <div id="camBar">
     <div class="camrow" id="zoomRow"><span style="color:#fff;font-size:13px">Zoom</span><input type="range" id="zoomWrap"></div>
-    <div class="camrow"><button class="btn" id="cClose">Close</button><button class="shutter" id="cShot" aria-label="Capture Photo"></button><button class="btn" id="cUpload">Upload</button></div>
+    <div class="camrow"><button class="btn" id="cClose">Close</button><button class="shutter" id="cShot" aria-label="Start Live Scan"></button><button class="btn" id="cUpload">Upload</button></div>
     <div class="camrow"><button class="btn" id="cAuto">Auto Capture</button><button class="btn" id="cTorch">Flashlight</button><button class="btn" id="cFull">Full screen</button></div>
   </div>
 </div>

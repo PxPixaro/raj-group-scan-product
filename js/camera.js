@@ -38,6 +38,13 @@ window.RGCamera = (function () {
     return c;
   }
 
+  /** Current live video frame (fast, used by the live scan). */
+  function grab(maxSide) {
+    if (!video || !video.videoWidth) return null;
+    var k = Math.min(1, (maxSide || 3600) / Math.max(video.videoWidth, video.videoHeight)), c = document.createElement('canvas');
+    c.width = Math.round(video.videoWidth * k); c.height = Math.round(video.videoHeight * k); c.getContext('2d').drawImage(video, 0, 0, c.width, c.height); return c;
+  }
+
   /** Quality metrics from a canvas (works for camera frames and uploads). */
   function quality(canvas) {
     var k = 800 / Math.max(canvas.width, canvas.height); k = Math.min(1, k);
@@ -88,5 +95,5 @@ window.RGCamera = (function () {
     var d = g.getImageData(0, 0, 8, 8).data, v = [], s = 0, i; for (i = 0; i < 64; i++) { v.push(0.299 * d[i * 4] + 0.587 * d[i * 4 + 1] + 0.114 * d[i * 4 + 2]); s += v[i]; }
     return RGCore.bitsToHex(v.map(function (x) { return x > s / 64 ? 1 : 0; }));
   }
-  return { open: open, close: close, capture: capture, quality: quality, monitor: monitor, stopMonitor: stopMonitor, setTorch: setTorch, setZoom: setZoom, fromFile: fromFile, hash: hash };
+  return { open: open, close: close, grab: grab, capture: capture, quality: quality, monitor: monitor, stopMonitor: stopMonitor, setTorch: setTorch, setZoom: setZoom, fromFile: fromFile, hash: hash };
 })();

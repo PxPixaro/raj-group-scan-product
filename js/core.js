@@ -132,7 +132,7 @@
       if ((b.part && b.part.src === 'manual') || (b.mrp && b.mrp.src === 'manual') || b.source === 'manual') r.manualEdits++;
     });
     (adjustments || []).forEach(function (a) {
-      var r = row(normPart(a.part) || NO_PART, a.mrp == null ? null : Number(a.mrp));
+      var r = row(a.part === NO_PART || a.part === COUNT_ONLY ? a.part : normPart(a.part) || NO_PART, a.mrp == null ? null : Number(a.mrp));
       r.qty += a.delta; r.adjusted += a.delta;
     });
     var rows = order.map(function (k) { return map[k]; }).filter(function (r) { return r.qty !== 0 || r.adjusted !== 0; });

@@ -66,10 +66,11 @@
   }
 
   /* ---------- camera screen ---------- */
-  var camState = { auto: false, torch: false };
+  var camState = { auto: false, torch: false, busy: false, token: 0 };
   async function openCamera() {
     if (S.scan && !S.scan.saved && S.scan.boxes.length && S.view !== 'home' && !(await confirmBox('Discard current scan?', 'The current scan has not been added to a session. Retake and discard it?', 'Discard'))) return;
-    $('camera').classList.add('on'); $('camMsg').textContent = 'Requesting camera…'; camState.auto = S.settings.auto; syncCamButtons();
+    $('camera').classList.add('on'); $('camMsg').textContent = 'Requesting camera…';
+    $('camHint').textContent = S.mode === 'count' ? 'Saare boxes frame ke andar rakhein, phir peela button dabayein' : 'Har box ka MRP wala side camera ki taraf rakhein, phir peela button dabayein'; camState.auto = S.settings.auto; syncCamButtons();
     try {
       var caps = await Cam.open($('video'));
       $('camMsg').textContent = t('ready') + (S.mode === 'count' ? ' — all boxes inside the frame' : ' — boxes close enough that MRP stickers are readable');
@@ -79,7 +80,7 @@
       Cam.monitor(function (m) {
         var g = $('guide'); g.classList.toggle('steady', m.steady);
         if (m.sharp < 25 && !m.steady) $('camMsg').textContent = 'Image looks blurred / moving — hold the phone still';
-        else if (m.steady) $('camMsg').textContent = camState.auto ? t('steady') + ' (' + Math.min(100, Math.round(m.held / m.need * 100)) + '%)' : 'Steady — tap the yellow button to capture';
+        else if (m.steady) $('camMsg').textContent = camState.auto ? t('steady') + ' (' + Math.min(100, Math.round(m.held / m.need * 100)) + '%)' : 'Steady — tap the yellow button to start LIVE SCAN';
         else $('camMsg').textContent = t('ready') + ' — hold steady';
       }, function () { if (camState.auto) shoot(); }, 1500);
     } catch (e) {
@@ -87,11 +88,23 @@
       var go = await confirmBox('Camera not available', (e.message || e.name) + ' — choose a photo from your device instead?', 'Upload Photo'); if (go) $('fileUpload').click();
     }
   }
-  function closeCamera() { Cam.close(); $('camera').classList.remove('on'); camState.torch = false; if (document.fullscreenElement) document.exitFullscreen().catch(function () {}); }
+  function closeCamera() { camState.token++; camState.busy = false; $('cShot').disabled = false; Cam.close(); $('camera').classList.remove('on'); camState.torch = false; if (document.fullscreenElement) document.exitFullscreen().catch(function () {}); }
   function syncCamButtons() { $('cAuto').classList.toggle('on', camState.auto); $('cTorch').classList.toggle('on', camState.torch); }
+  /** Live scan: watch the camera for about 6 seconds, keep the 3 sharpest frames and count all of them. */
   async function shoot() {
-    Cam.stopMonitor(); $('camMsg').textContent = t('capturing');
-    try { var c = await Cam.capture(3600); closeCamera(); runScan(c); } catch (e) { toast('Capture failed: ' + e.message); closeCamera(); }
+    if (camState.busy) return; camState.busy = true; var token = camState.token, best = [], N = 8;
+    Cam.stopMonitor(); $('cShot').disabled = true;
+    try {
+      for (var i = 0; i < N; i++) {
+        $('camMsg').textContent = 'LIVE SCAN ' + Math.round((i + 1) / N * 100) + '% — phone ko hilayein nahi';
+        await new Promise(function (r) { setTimeout(r, 700); });
+        if (token !== camState.token) return; // camera was closed
+        var c = Cam.grab(3600); if (!c) continue;
+        best.push({ c: c, s: Cam.quality(c).sharpness }); best.sort(function (a, b) { return b.s - a.s; }); best.length = Math.min(best.length, 3);
+      }
+      if (!best.length) throw new Error('no frames from camera');
+      closeCamera(); runScan(best[0].c, best.slice(1).map(function (f) { return f.c; }));
+    } catch (e) { toast('Scan failed: ' + e.message); closeCamera(); }
   }
   async function fromFile(file) { if (!file) return; try { closeCamera(); runScan(await Cam.fromFile(file, 3600)); } catch (e) { toast('Cannot read this image: ' + e.message); } }
 
@@ -99,7 +112,24 @@
   function setStage(k, pct) { $('stage').textContent = t(k); if (pct != null) $('prog').style.width = pct + '%'; }
   function warn(msg, cls) { var d = document.createElement('div'); d.className = 'warn ' + (cls || ''); d.textContent = msg; $('warns').appendChild(d); }
 
-  async function runScan(canvas) {
+  async function detectFrame(canvas, cloud) {
+    if (!cloud) return Det.detect(canvas, { mode: S.settings.mode });
+    var gb = await Gem.detectBoxes(gemCfg(), canvas, S.settings.gemHint), skipped = gb.skipped; gb = Det.readingOrder(gb); gb.skipped = skipped;
+    return { boxes: gb, engine: 'gemini:' + S.settings.gemModel, experimental: false, cloud: true };
+  }
+  /** Count every frame and keep the one with the middle count, so one bad frame cannot decide the result. */
+  async function detectBest(frames, cloud) {
+    var res = [], err = null;
+    for (var i = 0; i < frames.length; i++) {
+      if (frames.length > 1) $('stage').textContent = t('detecting') + ' — frame ' + (i + 1) + '/' + frames.length + (cloud ? ' (Gemini AI)' : '');
+      try { res.push({ det: await detectFrame(frames[i], cloud), canvas: frames[i] }); } catch (e) { err = e; }
+    }
+    if (!res.length) throw err;
+    var counts = res.map(function (r) { return r.det.boxes.length; }), mid = median(counts), pick = res.find(function (r) { return r.det.boxes.length === mid; });
+    pick.counts = counts; return pick;
+  }
+
+  async function runScan(canvas, extra) {
     var sc = S.scan = { mode: S.mode, canvas: canvas, boxes: [], adjustments: [], time: Date.now(), zoom: 1, selected: null, draw: false, stop: false, saved: false, ocrBusy: false, hash: Cam.hash(canvas) };
     show('review'); $('warns').innerHTML = ''; $('sheet').classList.add('hidden'); $('btnStopOcr').classList.add('hidden'); $('btnBatch').classList.toggle('hidden', S.mode === 'count'); $('prog').style.width = '5%';
     setStage('capturing', 8); fitView(); drawAll();
@@ -111,16 +141,18 @@
     var sc0 = sc;
     setStage('detecting', 15);
     try {
-      var det = null;
+      var frames = [canvas].concat(extra || []), pick = null;
       if (cloudOn()) {
-        try {
-          $('stage').textContent = 'Detecting Product Boxes (Gemini AI)…';
-          var gb = await Gem.detectBoxes(gemCfg(), canvas, S.settings.gemHint), skipped = gb.skipped; gb = Det.readingOrder(gb); gb.skipped = skipped;
-          if (gb.skipped && gb.skipped.length) warn('Gemini ignored non-product objects: ' + gb.skipped.slice(0, 6).join(', ') + '.');
-          det = { boxes: gb, engine: 'gemini:' + S.settings.gemModel, experimental: false, cloud: true }; sc.cloud = true;
-        } catch (e) { warn('Gemini failed (' + e.message + '). Using the on-device detector instead.', 'bad'); }
+        try { $('stage').textContent = 'Detecting Product Boxes (Gemini AI)…'; pick = await detectBest(frames, true); sc.cloud = true; }
+        catch (e) { warn('Gemini failed (' + e.message + '). Using the on-device detector instead.', 'bad'); }
       }
-      if (!det) det = await Det.detect(canvas, { mode: S.settings.mode });
+      if (!pick) pick = await detectBest(frames, false);
+      var det = pick.det; canvas = sc.canvas = pick.canvas; sc.hash = Cam.hash(canvas); sizeCanvas();
+      if (det.boxes.skipped && det.boxes.skipped.length) warn('Gemini ignored non-product objects: ' + det.boxes.skipped.slice(0, 6).join(', ') + '.');
+      if (pick.counts.length > 1) {
+        if (pick.counts.every(function (n) { return n === pick.counts[0]; })) warn('Live scan: all ' + pick.counts.length + ' frames counted ' + pick.counts[0] + '. Still check the numbered boxes.', 'ok');
+        else warn('Live scan frames did not agree (' + pick.counts.join(', ') + '). Check every box, or scan again.', 'bad');
+      }
       if (S.scan !== sc0) return;
       sc.engine = det.engine; sc.experimental = det.experimental;
       sc.boxes = det.boxes.map(function (d, i) { return { id: i + 1, n: i + 1, x: d.x, y: d.y, w: d.w, h: d.h, conf: d.conf, source: 'ai', split: d.split, part: { value: '', src: 'ai' }, mrp: { value: null, src: 'ai' } }; });
@@ -157,31 +189,34 @@
       if (r && r.part) { var m = C.matchMaster(r.part, S.master); b.part = { value: m.status === 'exact' ? m.part : r.part, conf: 0.8, src: 'ai', raw: r.part, status: m.status === 'exact' ? 'ok' : m.status === 'suggested' ? 'suggest' : m.status === 'ambiguous' ? 'check' : 'unmapped' }; if (m.status === 'suggested') { b.part.suggestion = m.part; b.note = 'Read "' + r.part + '", resembles master part ' + m.part; } if (m.status === 'ambiguous') b.part.options = m.options; }
       else b.part = { value: '', src: 'ai', status: 'none' };
     }
-    if (b.mrp.src !== 'manual' && b.mrp.value == null) b.mrp = r && r.mrp != null ? { value: r.mrp, conf: 0.8, src: 'ai' } : { value: null, conf: 0, src: 'ai' };
+    if (b.mrp.src !== 'manual' && (b.mrp.value == null || (b.mrp.conf < 0.5 && r && r.mrp != null))) b.mrp = r && r.mrp != null ? { value: r.mrp, conf: 0.8, src: 'ai' } : { value: null, conf: 0, src: 'ai' };
     if (r && !r.readable) b.tooSmall = true;
   }
   /** Hybrid: read every label on the device first (free, private); send ONLY the boxes it could not read well to Gemini. */
   async function readAllLabelsCloud(sc) {
     var list = sc.boxes.filter(function (b) { return !b.removed && !b.ocrDone; }), need = [], i;
+    sc.ocrBusy = true; sc.stop = false; $('btnStopOcr').classList.remove('hidden');
     try {
       $('stage').textContent = 'Loading OCR engine…'; await OCR.init();
       for (i = 0; i < list.length; i++) {
         if (S.scan !== sc) return;
+        if (sc.stop) break;
         $('stage').textContent = t('reading') + ' — on device (' + (i + 1) + '/' + list.length + ')'; $('prog').style.width = (35 + 30 * i / list.length) + '%';
         var r = await OCR.readBox(sc.canvas, list[i], S.master), b = list[i];
         b.tooSmall = r.tooSmall; b.rawText = r.text; b.part = r.part; b.mrp = r.mrp; b.ocrDone = true;
-        if (!(b.part.status === 'ok' && b.mrp.value != null)) need.push(b);
+        if (!(b.part.status === 'ok' && b.mrp.value != null && !(b.mrp.conf < 0.5))) need.push(b);
         drawAll(); updateLive();
       }
     } catch (e) { need = list.filter(function (b) { return !b.ocrDone; }); warn('On-device OCR problem (' + e.message + '). Sending unread boxes to Gemini.'); }
-    if (need.length) {
+    if (need.length && !sc.stop) {
       try {
         setStage('reading', 70);
         var res = await Gem.readLabels(gemCfg(), sc.canvas, need, function (d, n) { $('stage').textContent = t('reading') + ' — Gemini for ' + n + ' hard box(es) (' + d + '/' + n + ')'; $('prog').style.width = (70 + 25 * d / n) + '%'; });
         need.forEach(function (b, k) { applyGem(b, res[k]); b.gem = true; });
       } catch (e) { warn('Gemini label reading failed: ' + e.message + '. Unread boxes stay empty — enter them by hand.', 'bad'); }
     }
-    drawAll(); updateLive(); if (S.scan === sc) finishScan(sc);
+    sc.ocrBusy = false; $('btnStopOcr').classList.add('hidden');
+    drawAll(); updateLive(); if (S.scan === sc) finishScan(sc, sc.stop);
   }
   async function readAllLabels(sc) {
     sc.ocrBusy = true; sc.stop = false; $('btnStopOcr').classList.remove('hidden');
@@ -310,7 +345,12 @@
   }
 
   /* ---------- result ---------- */
-  function currentRows() { var sc = S.scan; return C.groupBoxes(sc.boxes, sc.adjustments, lookupCode, sc.mode === 'count'); }
+  /** Boxes hidden behind cannot be seen by a camera: the user enters how many deep the stack is. */
+  function allAdjustments(sc) {
+    var d = sc.depth || 1; if (d < 2) return sc.adjustments;
+    return sc.adjustments.concat(C.groupBoxes(sc.boxes, [], lookupCode, sc.mode === 'count').map(function (r) { return { part: r.part, mrp: r.mrp, delta: r.qty * (d - 1), reason: d + ' deep (entered by user, back boxes not seen)' }; }));
+  }
+  function currentRows() { var sc = S.scan; return C.groupBoxes(sc.boxes, allAdjustments(sc), lookupCode, sc.mode === 'count'); }
   function pendingCount(sc) { return sc.boxes.filter(function (b) { var s = statusOf(b); return s === 'low' || s === 'bad'; }).length; }
   function renderResult() {
     var sc = S.scan; if (!sc) return show('home');
@@ -320,6 +360,8 @@
     $('rTotal').textContent = total; $('rParts').textContent = Object.keys(parts).length; $('rGroups').textContent = rows.length; $('rUnread').textContent = unread; $('rVerify').textContent = pend;
     if (sc.mode === 'count') { $('rParts').textContent = '—'; $('rGroups').textContent = '—'; $('rUnread').textContent = '—'; }
     $('rTime').textContent = fmtTime(sc.time);
+    $('rDepth').value = sc.depth || 1; $('rDepth').disabled = sc.saved;
+    $('rFront').textContent = act.length + ' front × ' + (sc.depth || 1) + ' deep';
     $('rStatus').textContent = sc.saved ? 'Confirmed & added to session' : pend ? 'Verification required' : edits ? 'Ready to confirm (includes manual corrections)' : 'Ready to confirm (AI result, no flags)';
     var w = $('rWarns'); w.innerHTML = '';
     function rw(m, c) { w.insertAdjacentHTML('beforeend', '<div class="warn ' + (c || '') + '">' + esc(m) + '</div>'); }
@@ -327,7 +369,6 @@
     if (sc.experimental) rw('Counted with the experimental detector — not a validated count.', 'bad');
     if (unread && sc.mode !== 'count') rw(unread + ' box(es) have no readable part number.');
     if (sc.adjustments.length) rw('Manual quantity adjustments applied: ' + sc.adjustments.map(function (a) { return (a.delta > 0 ? '+' : '') + a.delta + ' (' + a.part + ': ' + a.reason + ')'; }).join('; '));
-    var ids = act.length === total - sc.adjustments.reduce(function (s, a) { return s + a.delta; }, 0);
     $('rBody').innerHTML = rows.map(function (r, i) {
       return '<tr><td><b>' + esc(r.part) + '</b>' + (r.manualEdits ? '<span class="badge b-info">edited</span>' : '') + (r.adjusted ? '<span class="badge b-warn">adj ' + (r.adjusted > 0 ? '+' : '') + r.adjusted + '</span>' : '') + '</td>' +
         '<td>' + ((r.part === C.NO_PART || r.part === C.COUNT_ONLY) ? '—' : r.code ? esc(r.code) : '<span class="badge b-warn">PRODUCT CODE NOT MAPPED</span> <button class="btn sm ghost" data-map="' + i + '">Map</button>') + '</td>' +
@@ -337,7 +378,6 @@
     document.querySelectorAll('[data-adj]').forEach(function (e) { e.onclick = function () { adjust(rows[+e.dataset.adj]); }; });
     $('btnConfirm').disabled = sc.saved || !rows.length; $('btnConfirm').textContent = sc.saved ? 'Added to session ✓' : 'Confirm Scan';
     $('btnAddSess').disabled = sc.saved || !rows.length;
-    return ids;
   }
   async function adjust(row) {
     var v = await ask('Adjust quantity: ' + row.part + (row.mrp != null ? ' @ ₹' + row.mrp : ''), [{ id: 'd', label: 'Change (+ or −)', type: 'number', value: '1', step: '1' }, { id: 'r', label: 'Reason (required, recorded)', placeholder: 'e.g. 2 boxes hidden behind stack' }], 'Apply');
@@ -350,7 +390,7 @@
   }
 
   /* ---------- confirm / sessions ---------- */
-  function auditNotes(sc) { var n = []; sc.adjustments.forEach(function (a) { n.push('Adj ' + a.delta + ' (' + a.part + '): ' + a.reason); }); return n; }
+  function auditNotes(sc) { var n = []; allAdjustments(sc).forEach(function (a) { n.push('Adj ' + a.delta + ' (' + a.part + '): ' + a.reason); }); return n; }
   async function confirmScan() {
     var sc = S.scan; if (!sc || sc.saved) return;
     var rows = currentRows(); if (!rows.length) return toast('Nothing to confirm');
@@ -361,7 +401,7 @@
       if (dup && !(await confirmBox('Possible duplicate scan', 'This photo looks almost identical to scan #' + (s.scans.indexOf(dup) + 1) + ' (' + fmtTime(dup.time) + '). Identical photos are not always duplicate stock — add it anyway?', 'Add anyway'))) return; }
     if (!s) { s = { id: uid(), name: 'Session ' + X.stamp().replace('_', ' '), created: Date.now(), closed: false, scans: [] }; S.sessions.unshift(s); S.curId = s.id; await DB.put('kv', s.id, 'curId'); }
     var th = document.createElement('canvas'), k = 360 / sc.canvas.width; th.width = 360; th.height = Math.round(sc.canvas.height * k); th.getContext('2d').drawImage(sc.canvas, 0, 0, th.width, th.height);
-    s.scans.push({ id: uid(), time: sc.time, groups: rows, total: C.totalQty(rows), hash: sc.hash, thumb: th.toDataURL('image/jpeg', 0.6), engine: sc.engine, experimental: !!sc.experimental, pending: pend, adjustments: sc.adjustments.slice(), notes: auditNotes(sc),
+    s.scans.push({ id: uid(), time: sc.time, groups: rows, total: C.totalQty(rows), hash: sc.hash, thumb: th.toDataURL('image/jpeg', 0.6), engine: sc.engine, experimental: !!sc.experimental, pending: pend, adjustments: allAdjustments(sc).slice(), notes: auditNotes(sc),
       boxes: sc.boxes.map(function (b) { return { n: b.n, part: b.part.value || '', mrp: b.mrp.value, removed: !!b.removed, source: b.source, edited: !!b.edited, verified: !!b.verified, status: statusOf(b), conf: Math.round(b.conf * 100) / 100, rect: [Math.round(b.x), Math.round(b.y), Math.round(b.w), Math.round(b.h)] }; }) });
     await saveSession(s); sc.saved = true; toast('Scan added to “' + s.name + '”'); renderResult();
   }
@@ -458,7 +498,7 @@
   }
 
   /* ---------- share / export current scan ---------- */
-  function scanMeta() { var sc = S.scan, rows = currentRows(); return { rows: rows, meta: { lines: [['Scan time', fmtTime(sc.time)], ['Total quantity', C.totalQty(rows)], ['Detection engine', sc.engine || ''], ['Unverified boxes', pendingCount(sc)], ['Manual adjustments', sc.adjustments.map(function (a) { return a.delta + ' (' + a.part + '): ' + a.reason; }).join('; ') || 'none'], ['Note', sc.experimental ? 'Counted with the experimental detector (not validated).' : 'AI-assisted count.']], audit: sc.boxes.map(function (b) { return { n: b.n, time: fmtTime(sc.time), part: b.part.value || C.NO_PART, mrp: b.mrp.value, qty: b.removed ? 0 : 1, edits: b.edited ? 1 : 0, adjusted: 0, notes: (b.removed ? 'removed; ' : '') + 'status ' + statusOf(b) + '; det ' + Math.round(b.conf * 100) + '%' }; }) } }; }
+  function scanMeta() { var sc = S.scan, rows = currentRows(); return { rows: rows, meta: { lines: [['Scan time', fmtTime(sc.time)], ['Total quantity', C.totalQty(rows)], ['Detection engine', sc.engine || ''], ['Unverified boxes', pendingCount(sc)], ['Manual adjustments', allAdjustments(sc).map(function (a) { return a.delta + ' (' + a.part + '): ' + a.reason; }).join('; ') || 'none'], ['Note', sc.experimental ? 'Counted with the experimental detector (not validated).' : 'AI-assisted count.']], audit: sc.boxes.map(function (b) { return { n: b.n, time: fmtTime(sc.time), part: b.part.value || C.NO_PART, mrp: b.mrp.value, qty: b.removed ? 0 : 1, edits: b.edited ? 1 : 0, adjusted: 0, notes: (b.removed ? 'removed; ' : '') + 'status ' + statusOf(b) + '; det ' + Math.round(b.conf * 100) + '%' }; }) } }; }
   async function shareResult() {
     var m = scanMeta(), text = 'RAJ GROUP SCAN — ' + fmtTime(S.scan.time) + '\n' + m.rows.map(function (r) { return r.part + ' | ' + (r.code || 'NOT MAPPED') + ' | ' + r.qty + ' | ' + (r.mrp == null ? 'MRP not detected' : '₹' + r.mrp); }).join('\n') + '\nTOTAL: ' + C.totalQty(m.rows);
     if (navigator.share) { try { await navigator.share({ title: 'RAJ GROUP stock scan', text: text }); return; } catch (e) { if (e.name === 'AbortError') return; } }
@@ -498,6 +538,7 @@
     $('btnToResult').onclick = function () { if (S.scan.ocrBusy) return toast('Label reading in progress — tap “Stop reading labels” first'); show('result'); };
     $('btnRetake').onclick = openCamera; $('btnRetake2').onclick = openCamera;
     $('btnEdit').onclick = function () { show('review'); drawAll(); };
+    $('rDepth').onchange = function (e) { S.scan.depth = Math.max(1, Math.min(50, parseInt(e.target.value, 10) || 1)); renderResult(); };
     $('btnConfirm').onclick = confirmScan; $('btnAddSess').onclick = confirmScan;
     $('btnNext').onclick = async function () { if (!S.scan.saved && !(await confirmBox('Scan not saved', 'This scan has not been added to a session. Discard it and scan the next product?', 'Discard'))) return; S.scan = null; openCamera(); };
     $('btnXlsx').onclick = function () { var m = scanMeta(); X.xlsx(m.rows, m.meta); }; $('btnCsv').onclick = function () { X.csv(scanMeta().rows); }; $('btnShare').onclick = shareResult;

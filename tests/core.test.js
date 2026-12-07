@@ -72,3 +72,13 @@ test('one-character OCR error is only ever a suggestion', () => {
   const r = C.matchMaster('M-355', m); assert.strictEqual(r.status, 'suggested'); assert.strictEqual(r.part, 'M-555');
   assert.strictEqual(C.matchMaster('M-55', m).status, 'none');
 });
+
+test('adjustments merge into count-only and unread rows', () => {
+  const C = require('../js/core.js');
+  const boxes = [{ part: { value: '' }, mrp: { value: null } }];
+  for (const [countOnly, part] of [[true, C.COUNT_ONLY], [false, C.NO_PART]]) {
+    const rows = C.groupBoxes(boxes, [{ part, mrp: null, delta: 2 }], null, countOnly);
+    assert.strictEqual(rows.length, 1);
+    assert.strictEqual(rows[0].qty, 3);
+  }
+});

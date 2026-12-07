@@ -61,3 +61,9 @@ photos of fewer boxes. Counting needs the trained model for dependable results o
 * iPhone Safari: camera and upload work in principle; flashlight/zoom/ImageCapture are not available there.
 
 Licences: `THIRD_PARTY_LICENSES.md`. Tests: `node --test tests/` and `tests/TEST_REPORT.md`.
+
+## Live scan and stacked boxes
+- The yellow camera button runs a **live scan** (about 6 seconds): the 3 sharpest frames are counted and the middle count is used; you are warned when frames disagree. With Gemini ON this is 3 detection calls per scan.
+- A camera cannot see boxes that are behind other boxes. On the result screen enter **how many deep** the stack is; the total becomes front count × depth and is recorded as a user entry. Use ± for a partly filled back line.
+- For MRP scans, place every box with its MRP side facing the camera.
+- With Gemini ON, a label goes to Gemini only when on-device OCR cannot read it confidently.
