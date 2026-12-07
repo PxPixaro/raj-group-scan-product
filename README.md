@@ -66,3 +66,6 @@ Licences: `THIRD_PARTY_LICENSES.md`. Tests: `node --test tests/` and `tests/TEST
 - The yellow camera button runs a **live scan** (about 6 seconds): the 3 sharpest frames are counted and the middle count is used; you are warned when frames disagree.
 - A camera cannot see boxes that are behind other boxes. On the result screen enter **how many deep** the stack is; the total becomes front count × depth and is recorded as a user entry. Use ± for a partly filled back line.
 - For MRP scans, place every box with its MRP side facing the camera.
+
+## Office computer AI (automatic counting)
+Run `server/START-OFFICE-SCAN.bat` on the office PC (needs the Python environment in `../yolo-test` with torch, transformers and the cached `IDEA-Research/grounding-dino-tiny` model, Apache-2.0). Open the printed address on a phone on the same Wi-Fi. Photos go only to that PC and are not saved there. Tested on three photos only: not an accuracy figure.

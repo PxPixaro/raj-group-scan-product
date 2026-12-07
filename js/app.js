@@ -60,14 +60,15 @@
     $('homeSessQty').textContent = q; $('homeSessSub').textContent = s ? s.name + ' · ' + s.scans.length + ' scan(s)' : 'No open session';
     $('homeMasterCount').textContent = Object.keys(S.master).length;
     var w = $('homeWarn');
-    if (!window.isSecureContext && location.hostname !== 'localhost') { w.classList.remove('hidden'); w.textContent = 'Camera needs HTTPS. Open this app from its https:// address (GitHub Pages) or use Upload Photo.'; }
-    else if (!Object.keys(S.master).length) { w.classList.remove('hidden'); w.textContent = 'Product Master is empty: internal product codes cannot be mapped yet. Import your Excel/CSV in Product Master.'; }
+    if (!Object.keys(S.master).length) { w.classList.remove('hidden'); w.textContent = 'Product Master is empty: internal product codes cannot be mapped yet. Import your Excel/CSV in Product Master.'; }
     else w.classList.add('hidden');
   }
 
   /* ---------- camera screen ---------- */
   var camState = { auto: false, torch: false, busy: false, token: 0 };
   async function openCamera() {
+    // over plain http (office computer) the browser blocks the live camera: use the phone's own camera through the file picker
+    if (!window.isSecureContext) { $('fileUpload').click(); return; }
     if (S.scan && !S.scan.saved && S.scan.boxes.length && S.view !== 'home' && !(await confirmBox('Discard current scan?', 'The current scan has not been added to a session. Retake and discard it?', 'Discard'))) return;
     $('camera').classList.add('on'); $('camMsg').textContent = 'Requesting camera…';
     $('camHint').textContent = S.mode === 'count' ? 'Saare boxes frame ke andar rakhein, phir peela button dabayein' : 'Har box ka MRP wala side camera ki taraf rakhein, phir peela button dabayein'; camState.auto = S.settings.auto; syncCamButtons();
@@ -123,6 +124,19 @@
     pick.counts = counts; return pick;
   }
 
+  /** The app is "office" when it was opened from the office computer's server. */
+  async function officeOn() {
+    try { var r = await fetch('detect/status', { cache: 'no-store' }); return r.ok && (await r.json()).engine === 'office'; } catch (e) { return false; }
+  }
+  async function officeDetect(canvas) {
+    var k = Math.min(1, 1600 / Math.max(canvas.width, canvas.height)), c = document.createElement('canvas');
+    c.width = Math.round(canvas.width * k); c.height = Math.round(canvas.height * k); c.getContext('2d').drawImage(canvas, 0, 0, c.width, c.height);
+    var blob = await new Promise(function (res) { c.toBlob(res, 'image/jpeg', 0.9); });
+    var r = await fetch('detect', { method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body: blob, signal: AbortSignal.timeout ? AbortSignal.timeout(120000) : undefined });
+    var j = await r.json(); if (!r.ok) throw new Error(j.error || 'HTTP ' + r.status);
+    return j.boxes.map(function (b) { return { x: b.x * canvas.width, y: b.y * canvas.height, w: b.w * canvas.width, h: b.h * canvas.height, conf: b.conf }; });
+  }
+
   async function runScan(canvas, extra) {
     var sc = S.scan = { mode: S.mode, canvas: canvas, boxes: [], adjustments: [], time: Date.now(), zoom: 1, selected: null, draw: false, stop: false, saved: false, ocrBusy: false, hash: Cam.hash(canvas) };
     show('review'); $('warns').innerHTML = ''; $('sheet').classList.add('hidden'); $('btnStopOcr').classList.add('hidden'); $('btnBatch').classList.toggle('hidden', S.mode === 'count'); $('prog').style.width = '5%';
@@ -135,7 +149,20 @@
     var sc0 = sc;
     setStage('detecting', 15);
     try {
-      // No trained model: do not guess. The user marks each box.
+      if (await officeOn()) {
+        try {
+          $('stage').textContent = 'Office computer box gin raha hai (10–30 second)…'; $('prog').style.width = '40%';
+          var found = Det.readingOrder(await officeDetect(canvas));
+          if (S.scan !== sc0) return;
+          sc.engine = 'office'; sc.experimental = false; $('engineTag').textContent = 'Office computer AI';
+          sc.boxes = found.map(function (d, i) { return { id: i + 1, n: i + 1, x: d.x, y: d.y, w: d.w, h: d.h, conf: d.conf, source: 'ai', part: { value: '', src: 'ai' }, mrp: { value: null, src: 'ai' } }; });
+          drawAll(); updateLive();
+          warn(found.length + ' box mile. Nishaan jaanch lein: galat ho to us par tap karke “Remove box”, chhoot gaya ho to “+ Box mark karein”.', found.length ? 'ok' : 'bad');
+          if (sc.mode !== 'count' && S.settings.ocr && found.length) await readAllLabels(sc); else finishScan(sc);
+          return;
+        } catch (e) { if (S.scan !== sc0) return; warn('Office computer se jawab nahi aaya (' + e.message + '). Haath se mark karein.', 'bad'); }
+      }
+      // No detector available: do not guess. The user marks each box.
       if ((await Det.status()).engine !== 'onnx') {
         if (S.scan !== sc0) return;
         sc.engine = 'manual'; sc.experimental = false; $('engineTag').textContent = 'Aap gin rahe hain'; setStage('verify', 100); $('stage').textContent = 'Har box mark karein'; updateLive(); drawMode(sc, true);
@@ -191,7 +218,8 @@
   /** A tap counts one box (size copied from drawn boxes); a tap on a hand-made mark removes it. */
   function tapMark(sc, p) {
     var hit = boxAt(sc, p);
-    if (hit && hit.source === 'manual') { sc.boxes.splice(sc.boxes.indexOf(hit), 1); sc.boxes.forEach(function (b, i) { b.id = b.n = i + 1; }); return; }
+    if (hit && hit.source !== 'manual') { hit.removed = !hit.removed; hit.edited = true; return; }
+    if (hit) { sc.boxes.splice(sc.boxes.indexOf(hit), 1); sc.boxes.forEach(function (b, i) { b.id = b.n = i + 1; }); return; }
     var drawn = sc.boxes.filter(function (b) { return !b.removed && !b.rough; }), side = Math.min(sc.canvas.width, sc.canvas.height) * 0.08;
     var w = drawn.length ? median(drawn.map(function (b) { return b.w; })) : side, h = drawn.length ? median(drawn.map(function (b) { return b.h; })) : side;
     addMark(sc, { x: p.x - w / 2, y: p.y - h / 2, w: w, h: h }, true);
@@ -231,7 +259,7 @@
   function statusOf(b) {
     if (b.removed) return 'removed';
     if (b.verified) return 'ok';
-    var thr = S.settings.conf;
+    var thr = S.scan && S.scan.engine === 'office' && b.source === 'ai' ? 0.35 : S.settings.conf; // office AI scores run much lower
     if (b.outlier) return 'low';
     if (S.scan && S.scan.mode === 'count') return b.conf >= thr && !b.split ? 'ok' : 'low';
     if (!b.ocrDone && b.part.src !== 'manual') return b.conf >= thr && !b.split ? 'ok' : 'low';
@@ -385,7 +413,7 @@
   /** Keep a scan for training only when every counted box was drawn by hand (taps are too rough). */
   async function saveTraining(sc) {
     var act = sc.boxes.filter(function (b) { return !b.removed; });
-    if (!S.settings.train || sc.engine !== 'manual' || !act.length || sc.adjustments.length || act.some(function (b) { return b.rough; })) return;
+    if (!S.settings.train || (sc.engine !== 'manual' && sc.engine !== 'office') || !act.length || sc.adjustments.length || act.some(function (b) { return b.rough; })) return;
     var k = Math.min(1, 1280 / Math.max(sc.canvas.width, sc.canvas.height)), c = document.createElement('canvas');
     c.width = Math.round(sc.canvas.width * k); c.height = Math.round(sc.canvas.height * k); c.getContext('2d').drawImage(sc.canvas, 0, 0, c.width, c.height);
     await DB.put('train', { id: uid(), jpeg: c.toDataURL('image/jpeg', 0.85), label: Train.labels(act, sc.canvas.width, sc.canvas.height) });
