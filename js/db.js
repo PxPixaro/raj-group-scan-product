@@ -1,17 +1,20 @@
 /* IndexedDB storage: master (product master), sessions, kv (settings/current session id) */
 window.RGDB = (function () {
-  var DB = 'rajgroup-scan', VER = 1, dbp;
+  var DB = 'rajgroup-scan', VER = 2, dbp;
   function open() {
     if (dbp) return dbp;
     dbp = new Promise(function (res, rej) {
       var r = indexedDB.open(DB, VER);
       r.onupgradeneeded = function () {
         var d = r.result;
-        d.createObjectStore('master', { keyPath: 'key' });
-        d.createObjectStore('sessions', { keyPath: 'id' });
-        d.createObjectStore('kv');
+        var have = d.objectStoreNames;
+        if (!have.contains('master')) d.createObjectStore('master', { keyPath: 'key' });
+        if (!have.contains('sessions')) d.createObjectStore('sessions', { keyPath: 'id' });
+        if (!have.contains('kv')) d.createObjectStore('kv');
+        if (!have.contains('train')) d.createObjectStore('train', { keyPath: 'id' });
       };
-      r.onsuccess = function () { res(r.result); };
+      r.onsuccess = function () { r.result.onversionchange = function () { r.result.close(); }; res(r.result); };
+      r.onblocked = function () { rej(new Error('Close other tabs of this app and reload')); };
       r.onerror = function () { rej(r.error); };
     });
     return dbp;

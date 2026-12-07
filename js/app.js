@@ -1,7 +1,7 @@
 /* RAJ GROUP SCAN PRODUCT - application controller */
 (function () {
   'use strict';
-  var C = window.RGCore, DB = window.RGDB, X = window.RGExport, Det = window.RGDetector, Sim = window.RGSimilar, OCR = window.RGOCR, Cam = window.RGCamera;
+  var C = window.RGCore, DB = window.RGDB, X = window.RGExport, Det = window.RGDetector, Train = window.RGTrain, OCR = window.RGOCR, Cam = window.RGCamera;
   var $ = function (id) { return document.getElementById(id); };
   var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
 
@@ -15,7 +15,7 @@
   } };
   function t(k) { return (LANG[S.settings.lang] || LANG.en)[k] || LANG.en[k] || k; }
 
-  var S = { mode: 'mrp', settings: { mode: 'auto', conf: 0.6, ocr: true, auto: false, lang: 'en' }, master: {}, sessions: [], curId: null, scan: null, view: 'home' };
+  var S = { mode: 'mrp', settings: { mode: 'auto', conf: 0.6, ocr: true, auto: false, train: true, lang: 'en' }, master: {}, sessions: [], curId: null, scan: null, view: 'home' };
 
   /* ---------- helpers ---------- */
   var toastT; function toast(m) { var e = $('toast'); e.textContent = m; e.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(function () { e.classList.remove('on'); }, 2600); }
@@ -135,11 +135,11 @@
     var sc0 = sc;
     setStage('detecting', 15);
     try {
-      // No trained model: do not guess. The user marks one box and every similar box is found.
-      if (S.settings.mode !== 'classical' && (await Det.status()).engine !== 'onnx') {
+      // No trained model: do not guess. The user marks each box.
+      if ((await Det.status()).engine !== 'onnx') {
         if (S.scan !== sc0) return;
-        sc.engine = 'similar'; sc.experimental = false; $('engineTag').textContent = 'Match one box'; setStage('verify', 100); $('stage').textContent = 'Ek box par chaukor banayein'; updateLive(); drawMode(sc, 'like');
-        warn('Photo par ek poore box ke chaaron taraf ungli se chaukor banayein. Waise saare box apne aap gine jayenge. Doosra product ho to “Ek box se sab ginein” dobara dabayein.', 'ok');
+        sc.engine = 'manual'; sc.experimental = false; $('engineTag').textContent = 'Aap gin rahe hain'; setStage('verify', 100); $('stage').textContent = 'Har box mark karein'; updateLive(); drawMode(sc, true);
+        warn('Har box par ungli kheench kar chaukor banayein (training ke liye sabse achha), ya sirf tap karein. Galat nishaan par dobara tap karke hatayein. Saare ho jayein to neeche “Continue” dabayein.', 'ok');
         return;
       }
       var pick = await detectBest([canvas].concat(extra || []));
@@ -175,27 +175,26 @@
     sc.boxes.forEach(function (b) { if (b.removed || b === ref) return; var a = b.w * b.h / ra, q = (b.w / b.h) / rr; if (a < 0.5 || a > 2 || q < 0.65 || q > 1.55) { b.removed = true; b.edited = true; gone++; } });
     return gone;
   }
-  function drawMode(sc, kind) {
-    sc.draw = !!kind; sc.drawKind = kind || null; $('viewBox').classList.toggle('draw', sc.draw);
-    $('btnAddBox').textContent = kind === 'add' ? 'Drag on the photo… (tap to cancel)' : '+ Add missed box';
-    $('btnLike').textContent = kind === 'like' ? 'Ab ek box par chaukor banayein… (cancel)' : 'Ek box se sab ginein';
+  function drawMode(sc, on) {
+    sc.draw = !!on; $('viewBox').classList.toggle('draw', sc.draw);
+    $('btnAddBox').textContent = on ? '✔ Marking band karein' : '+ Box mark karein';
   }
-  /** Replace detector guesses with every region that looks like the marked box. Earlier matches and hand-added boxes stay. */
-  async function countLike(sc, r) {
-    sc.ocrBusy = true; $('stage').textContent = 'Waise box dhoondh rahe hain…';
-    try {
-      var hits = await Sim.find(sc.canvas, r, function (p) { $('prog').style.width = Math.round(p * 100) + '%'; });
-      if (S.scan !== sc) return;
-      sc.boxes = sc.boxes.filter(function (b) { return b.source !== 'ai'; });
-      var n = sc.boxes.reduce(function (m, b) { return Math.max(m, b.n); }, 0), added = 0;
-      Det.readingOrder(hits).forEach(function (h) {
-        if (sc.boxes.some(function (b) { return !b.removed && Sim.dedupe([{ x: b.x, y: b.y, w: b.w, h: b.h, score: 2 }, h]).length < 2; })) return;
-        n++; added++; sc.boxes.push({ id: n, n: n, x: h.x, y: h.y, w: h.w, h: h.h, conf: h.score >= 0.7 ? 0.85 : 0.5, source: 'match', part: { value: '', src: 'ai' }, mrp: { value: null, src: 'ai' } });
-      });
-      toast(added + ' box mile'); if (added < 2) warn('Sirf ' + added + ' box mila. Box ke kinaaron tak sahi chaukor banayein, ya baaki “+ Add missed box” se jodein.');
-    } catch (e) { warn('Matching failed: ' + e.message, 'bad'); }
-    sc.ocrBusy = false; drawAll(); updateLive();
-    if (sc.mode !== 'count' && S.settings.ocr) await readAllLabels(sc); else finishScan(sc);
+  function boxAt(sc, p) {
+    var hit = null;
+    sc.boxes.forEach(function (b) { if (p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h && (!hit || b.w * b.h < hit.w * hit.h)) hit = b; });
+    return hit;
+  }
+  function addMark(sc, r, rough) {
+    var n = sc.boxes.reduce(function (m, b) { return Math.max(m, b.n); }, 0) + 1;
+    sc.boxes.push({ id: n, n: n, x: r.x, y: r.y, w: r.w, h: r.h, conf: 1, source: 'manual', rough: !!rough, part: { value: '', src: 'ai' }, mrp: { value: null, src: 'ai' } });
+  }
+  /** A tap counts one box (size copied from drawn boxes); a tap on a hand-made mark removes it. */
+  function tapMark(sc, p) {
+    var hit = boxAt(sc, p);
+    if (hit && hit.source === 'manual') { sc.boxes.splice(sc.boxes.indexOf(hit), 1); sc.boxes.forEach(function (b, i) { b.id = b.n = i + 1; }); return; }
+    var drawn = sc.boxes.filter(function (b) { return !b.removed && !b.rough; }), side = Math.min(sc.canvas.width, sc.canvas.height) * 0.08;
+    var w = drawn.length ? median(drawn.map(function (b) { return b.w; })) : side, h = drawn.length ? median(drawn.map(function (b) { return b.h; })) : side;
+    addMark(sc, { x: p.x - w / 2, y: p.y - h / 2, w: w, h: h }, true);
   }
   async function readAllLabels(sc) {
     sc.ocrBusy = true; sc.stop = false; $('btnStopOcr').classList.remove('hidden');
@@ -274,22 +273,19 @@
   function setupCanvas() {
     var cv = $('cv'), start = null;
     cv.addEventListener('click', function (ev) {
-      var sc = S.scan; if (!sc || sc.draw) return; var p = imgPoint(ev), hit = null;
-      sc.boxes.forEach(function (b) { if (p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h && (!hit || b.w * b.h < hit.w * hit.h)) hit = b; });
-      sc.selected = hit; drawAll(); renderSheet();
+      var sc = S.scan; if (!sc || sc.draw) return;
+      sc.selected = boxAt(sc, imgPoint(ev)); drawAll(); renderSheet();
     });
     cv.addEventListener('pointerdown', function (ev) { if (!S.scan || !S.scan.draw) return; cv.setPointerCapture(ev.pointerId); start = imgPoint(ev); S.scan.rubber = { x: start.x, y: start.y, w: 0, h: 0 }; });
     cv.addEventListener('pointermove', function (ev) { if (!start) return; var p = imgPoint(ev); S.scan.rubber = { x: Math.min(start.x, p.x), y: Math.min(start.y, p.y), w: Math.abs(p.x - start.x), h: Math.abs(p.y - start.y) }; drawAll(); });
-    cv.addEventListener('pointerup', async function () {
-      if (!start) return; var sc = S.scan, r = sc.rubber, kind = sc.drawKind; start = null; sc.rubber = null;
-      if (!r || r.w < 12 || r.h < 12) { drawMode(sc, null); drawAll(); return; }
-      if (kind === 'like') { drawMode(sc, null); await countLike(sc, r); return; }
-      drawMode(sc, null);
-      var n = sc.boxes.reduce(function (m, b) { return Math.max(m, b.n); }, 0) + 1;
-      var b = { id: n, n: n, x: r.x, y: r.y, w: r.w, h: r.h, conf: 1, source: 'manual', part: { value: '', src: 'ai' }, mrp: { value: null, src: 'ai' } };
-      sc.boxes.push(b); sc.selected = b; drawAll(); updateLive(); renderSheet(); toast('Box ' + n + ' added manually');
-      if (S.settings.ocr) { try { await OCR.init(); await readOne(sc, b); drawAll(); renderSheet(); updateLive(); } catch (e) { /* manual entry still possible */ } }
+    cv.addEventListener('pointerup', function () {
+      if (!start) return; var sc = S.scan, r = sc.rubber, p = start; start = null; sc.rubber = null;
+      if (sc.saved || sc.ocrBusy) { drawAll(); return toast(sc.saved ? 'Scan pehle hi save ho chuka hai' : 'Label reading chal rahi hai'); }
+      var small = Math.max(12, sc.canvas.width * 0.025);
+      if (!r || r.w < small || r.h < small) tapMark(sc, p); else addMark(sc, r, false);
+      sc.selected = null; drawAll(); updateLive(); renderSheet();
     });
+    cv.addEventListener('pointercancel', function () { start = null; if (S.scan) { S.scan.rubber = null; drawAll(); } });
   }
 
   function renderSheet() {
@@ -383,8 +379,18 @@
     var th = document.createElement('canvas'), k = 360 / sc.canvas.width; th.width = 360; th.height = Math.round(sc.canvas.height * k); th.getContext('2d').drawImage(sc.canvas, 0, 0, th.width, th.height);
     s.scans.push({ id: uid(), time: sc.time, groups: rows, total: C.totalQty(rows), hash: sc.hash, thumb: th.toDataURL('image/jpeg', 0.6), engine: sc.engine, experimental: !!sc.experimental, pending: pend, adjustments: allAdjustments(sc).slice(), notes: auditNotes(sc),
       boxes: sc.boxes.map(function (b) { return { n: b.n, part: b.part.value || '', mrp: b.mrp.value, removed: !!b.removed, source: b.source, edited: !!b.edited, verified: !!b.verified, status: statusOf(b), conf: Math.round(b.conf * 100) / 100, rect: [Math.round(b.x), Math.round(b.y), Math.round(b.w), Math.round(b.h)] }; }) });
-    await saveSession(s); sc.saved = true; toast('Scan added to “' + s.name + '”'); renderResult();
+    await saveSession(s); sc.saved = true; drawMode(sc, false);
+    try { await saveTraining(sc); } catch (e) { toast('Training photo save nahi hua: ' + e.message); } toast('Scan added to “' + s.name + '”'); renderResult();
   }
+  /** Keep a scan for training only when every counted box was drawn by hand (taps are too rough). */
+  async function saveTraining(sc) {
+    var act = sc.boxes.filter(function (b) { return !b.removed; });
+    if (!S.settings.train || sc.engine !== 'manual' || !act.length || sc.adjustments.length || act.some(function (b) { return b.rough; })) return;
+    var k = Math.min(1, 1280 / Math.max(sc.canvas.width, sc.canvas.height)), c = document.createElement('canvas');
+    c.width = Math.round(sc.canvas.width * k); c.height = Math.round(sc.canvas.height * k); c.getContext('2d').drawImage(sc.canvas, 0, 0, c.width, c.height);
+    await DB.put('train', { id: uid(), jpeg: c.toDataURL('image/jpeg', 0.85), label: Train.labels(act, sc.canvas.width, sc.canvas.height) });
+  }
+  async function renderTrain() { $('trainCount').textContent = (await DB.all('train')).length; $('setTrain').checked = S.settings.train; }
   function sessionRows(s) { return C.mergeRows(s.scans.map(function (x) { return x.groups; })); }
   function sessionMeta(s) {
     var rows = sessionRows(s), audit = [];
@@ -450,6 +456,7 @@
 
   /* ---------- settings / backup ---------- */
   async function renderSettings() {
+    renderTrain();
     $('setMode').value = S.settings.mode; $('setConf').value = S.settings.conf; $('setConfV').textContent = S.settings.conf; $('setOcr').checked = S.settings.ocr; $('setAuto').checked = S.settings.auto; $('setLang').value = S.settings.lang;
     var st = await Det.status();
     $('setEngine').textContent = st.engine === 'onnx' ? 'Trained model loaded: ' + st.name + ' ' + st.version : 'No trained model installed (models/box-detector.onnx not found) → experimental built-in detector. See training/README.md.' + (st.error ? ' Model error: ' + st.error : '');
@@ -505,8 +512,7 @@
     $('zOut').onclick = function () { S.scan.zoom = Math.max(1, S.scan.zoom / 1.5); sizeCanvas(); drawAll(); };
     $('zFit').onclick = function () { S.scan.zoom = 1; sizeCanvas(); drawAll(); };
     window.addEventListener('resize', function () { if (S.view === 'review') { sizeCanvas(); drawAll(); } });
-    $('btnAddBox').onclick = function () { var sc = S.scan; drawMode(sc, sc.drawKind === 'add' ? null : 'add'); };
-    $('btnLike').onclick = function () { var sc = S.scan; if (sc.ocrBusy) return toast('Pehle label reading band karein'); drawMode(sc, sc.drawKind === 'like' ? null : 'like'); };
+    $('btnAddBox').onclick = function () { var sc = S.scan; drawMode(sc, !sc.draw); };
     $('btnOdd').onclick = async function () { var sc = S.scan, odd = sc.boxes.filter(function (b) { return b.outlier && !b.removed; }); if (!odd.length) return toast('No odd-sized items found'); odd.forEach(function (b) { b.removed = true; b.edited = true; }); drawAll(); updateLive(); toast(odd.length + ' item(s) removed - tap one to restore'); };
     $('btnStopOcr').onclick = function () { S.scan.stop = true; };
     $('btnAcceptAll').onclick = async function () { var sc = S.scan; if (!(await confirmBox('Mark all verified', 'Confirm that you have visually checked every numbered box against the photo?', 'Yes, verified'))) return; sc.boxes.forEach(function (b) { if (!b.removed) b.verified = true; }); drawAll(); updateLive(); };
@@ -516,7 +522,12 @@
       sc.boxes.forEach(function (b) { if (b.removed) return; if (v.w === 'all' || !b.part.value) b.part = { value: p, conf: 1, src: 'manual', status: 'manual' }; if (mn != null && (v.w === 'all' || b.mrp.value == null)) b.mrp = { value: mn, conf: 1, src: 'manual' }; b.edited = true; b.verified = true; });
       drawAll(); updateLive(); renderSheet();
     };
-    $('btnToResult').onclick = function () { if (S.scan.ocrBusy) return toast('Label reading in progress — tap “Stop reading labels” first'); show('result'); };
+    $('btnToResult').onclick = async function () {
+      var sc = S.scan; if (sc.ocrBusy) return toast('Label reading in progress — tap “Stop reading labels” first');
+      drawMode(sc, false);
+      if (sc.mode !== 'count' && S.settings.ocr && sc.boxes.some(function (b) { return !b.removed && !b.ocrDone && b.part.src !== 'manual'; })) await readAllLabels(sc);
+      if (S.scan === sc && S.view === 'review') show('result');
+    };
     $('btnRetake').onclick = openCamera; $('btnRetake2').onclick = openCamera;
     $('btnEdit').onclick = function () { show('review'); drawAll(); };
     $('rDepth').onchange = function (e) { S.scan.depth = Math.max(1, Math.min(50, parseInt(e.target.value, 10) || 1)); renderResult(); };
@@ -535,9 +546,12 @@
     $('mExport').onclick = async function () { var wb = new ExcelJS.Workbook(), ws = wb.addWorksheet('Product Master'); ws.columns = [{ width: 26 }, { width: 28 }, { width: 36 }, { width: 14 }]; masterRows().forEach(function (r, i) { var row = ws.addRow(r.map(function (v, j) { return i && j < 3 ? C.safeText(v) : v === '' ? null : (i && j === 3 ? Number(v) : v); })); if (i) { row.getCell(1).numFmt = '@'; row.getCell(2).numFmt = '@'; } }); ws.getRow(1).font = { bold: true }; X.download(new Blob([await wb.xlsx.writeBuffer()], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), 'RAJ_GROUP_PRODUCT_MASTER_' + X.stamp() + '.xlsx'); };
     $('setMode').onchange = function (e) { S.settings.mode = e.target.value; saveSettings(); };
     $('setConf').oninput = function (e) { S.settings.conf = +e.target.value; $('setConfV').textContent = e.target.value; saveSettings(); };
+    $('setTrain').onchange = function (e) { S.settings.train = e.target.checked; saveSettings(); };
+    $('btnTrainZip').onclick = async function () { var items = await DB.all('train'); if (!items.length) return toast('Abhi koi training photo nahi hai'); X.download(new Blob(Train.dataset(items), { type: 'application/zip' }), 'RAJ_GROUP_TRAINING_' + X.stamp() + '.zip'); };
+    $('btnTrainClear').onclick = async function () { if (await confirmBox('Delete training photos', 'Is phone se saare training photos hamesha ke liye mit jayenge. Pehle ZIP download kar lein.', 'Delete')) { await DB.clear('train'); renderTrain(); } };
     $('setOcr').onchange = function (e) { S.settings.ocr = e.target.checked; saveSettings(); }; $('setAuto').onchange = function (e) { S.settings.auto = e.target.checked; saveSettings(); }; $('setLang').onchange = function (e) { S.settings.lang = e.target.value; saveSettings(); };
     $('btnOffline').onclick = prepareOffline; $('btnBackup').onclick = backup; $('btnRestore').onclick = function () { $('fileRestore').click(); }; $('fileRestore').onchange = function (e) { restore(e.target.files[0]); e.target.value = ''; };
-    $('btnWipe').onclick = async function () { if (await confirmBox('Erase all local data', 'This permanently deletes the Product Master, all sessions and settings on this device. Download a backup first. Continue?', 'Erase everything')) { await DB.clear('master'); await DB.clear('sessions'); await DB.clear('kv'); S.master = {}; S.sessions = []; S.curId = null; toast('All local data erased'); show('home'); } };
+    $('btnWipe').onclick = async function () { if (await confirmBox('Erase all local data', 'This permanently deletes the Product Master, all sessions and settings on this device. Download a backup first. Continue?', 'Erase everything')) { await DB.clear('master'); await DB.clear('sessions'); await DB.clear('kv'); await DB.clear('train'); S.master = {}; S.sessions = []; S.curId = null; toast('All local data erased'); show('home'); } };
   }
 
   async function init() {

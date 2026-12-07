@@ -9,7 +9,7 @@ Everything runs in the browser; **photos never leave the device**; no backend, n
 |---|---|
 | Camera (rear, high-res still via ImageCapture, stability/blur check, auto-capture, torch, zoom, upload) | Implemented. **Not yet exercised on a real phone** |
 | Box detection | Two engines. (a) **Trained YOLO model via ONNX Runtime Web** — fully wired, **no model trained yet** (needs your photos, see `training/`). (b) **Built-in classical detector** (edge/region segmentation) — works on clean, separated boxes in tests, *experimental*, every box is flagged orange for verification. Do not rely on it for stock-taking until validated |
-| Match one box (default without a trained model) | Mark one box on the photo; every box that looks like it is counted, on-device. Same product, same side, similar size. Not validated on real stock |
+| Mark each box (default without a trained model) | Drag a rectangle or tap on every box; the count is the number of marks. Scans where every box was dragged are kept on the device as YOLO training data (Settings → Download ZIP) |
 | OCR | Tesseract.js (vendored, offline-capable). Per-box crop; multi-pass (raw → contrast → binarised → rotated). Works on synthetic labels; real-sticker accuracy unmeasured |
 | MRP per box, grouping, "MRP NOT DETECTED" | Implemented, unit-tested |
 | Product Master (import xlsx/csv, CRUD, conflicts, export, template) | Implemented |

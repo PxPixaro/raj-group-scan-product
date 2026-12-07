@@ -42,8 +42,7 @@
   <div id="warns"></div>
   <div class="row" style="margin-bottom:6px">
     <button class="btn sm ghost" id="zOut">&minus;</button><button class="btn sm ghost" id="zIn">+</button><button class="btn sm ghost" id="zFit">Fit</button>
-    <button class="btn sm gold" id="btnLike">Ek box se sab ginein</button>
-    <button class="btn sm ghost" id="btnAddBox">+ Add missed box</button>
+    <button class="btn sm gold" id="btnAddBox">+ Box mark karein</button>
     <button class="btn sm ghost" id="btnStopOcr">Stop reading labels</button>
     <button class="btn sm ghost" id="btnRotate">⟳ Rotate photo</button>
   </div>
@@ -113,12 +112,15 @@
 <section class="view" id="v-settings">
   <h2>Settings</h2>
   <div class="card"><b>Detection engine</b><div class="muted" id="setEngine">checking…</div>
-    <label>Mode</label><select id="setMode"><option value="auto">Auto (trained model if installed, else match one box)</option><option value="classical">Experimental built-in detector only</option></select>
+    <select id="setMode" class="hidden"><option value="auto">Auto</option></select>
     <label>Green threshold: box confidence ≥ <span id="setConfV"></span></label><input type="range" id="setConf" min="0.3" max="0.9" step="0.05">
     <label><input type="checkbox" id="setOcr" style="width:auto"> Read part numbers &amp; MRP automatically after counting</label>
     <label><input type="checkbox" id="setAuto" style="width:auto"> Auto Capture when the camera is steady (about 1.5 s)</label>
     <label>Language</label><select id="setLang"><option value="en">English</option></select><div class="muted">Hindi / Gujarati can be added in <code>js/app.js</code> (LANG table).</div>
   </div>
+  <div class="card"><b>Training data: <span id="trainCount">0</span> photos</b><div class="muted">Jis scan mein har box chaukor kheench kar mark hua ho, wo Confirm karne par is phone mein save hota hai. Kahin upload nahi hota. 200–300 photos hone par ZIP download karke model train karne ke liye dein.</div>
+    <label><input type="checkbox" id="setTrain" style="width:auto"> Training photos save karein</label>
+    <div class="row" style="margin-top:8px"><button class="btn sm" id="btnTrainZip">Download ZIP</button><button class="btn sm red" id="btnTrainClear">Delete all</button></div></div>
   <div class="card"><b>Offline use</b><div class="muted">The app, OCR engine and English OCR data are served from this site and cached by the browser. An internet connection is needed once, to load them. A trained detection model (if installed) is cached the same way.</div><div class="row" style="margin-top:8px"><button class="btn sm" id="btnOffline">Prepare offline use</button><span class="muted" id="offlineMsg"></span></div></div>
   <div class="card"><b>Backup &amp; restore</b><div class="muted">Data is stored only in this browser on this device. Clearing browser data or uninstalling the app deletes it. Back up regularly.</div><div class="row" style="margin-top:8px"><button class="btn sm" id="btnBackup">Download backup (.json)</button><button class="btn sm alt" id="btnRestore">Restore backup</button><button class="btn sm red" id="btnWipe">Erase all local data</button></div><input type="file" id="fileRestore" accept=".json" class="hidden"></div>
   <div class="card"><b>Privacy</b><div class="muted">Photos are processed on this device and are never uploaded. No analytics or tracking. The camera is released as soon as you leave the camera screen. Third-party licences: <a href="THIRD_PARTY_LICENSES.md">THIRD_PARTY_LICENSES.md</a></div></div>
@@ -149,7 +151,7 @@
 <script src="js/detector.js"></script>
 <script src="js/ocr.js"></script>
 <script src="js/camera.js"></script>
-<script src="js/similar.js"></script>
+<script src="js/training.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>

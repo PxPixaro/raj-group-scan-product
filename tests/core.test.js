@@ -83,12 +83,10 @@ test('adjustments merge into count-only and unread rows', () => {
   }
 });
 
-test('similar-box matcher finds every copy of the marked pattern and nothing else', () => {
-  const Sim = require('../js/similar.js');
-  const W = 200, H = 80, d = new Float32Array(W * H).fill(60);
-  let seed = 1; const rnd = () => (seed = (seed * 48271) % 2147483647) % 200;
-  const w = 30, h = 40, t = { w, h, d: Float32Array.from({ length: w * h }, rnd) };
-  for (const x0 of [10, 70, 130]) for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) d[(y + 20) * W + x0 + x] = t.d[y * w + x];
-  const hits = Sim.dedupe(Sim.match({ w: W, h: H, d }, t, 0.55)).map(a => a.x).sort((a, b) => a - b);
-  assert.deepStrictEqual(hits, [10, 70, 130]);
+test('training export: YOLO label lines and a ZIP with one image and label per scan', () => {
+  const T = require('../js/training.js');
+  assert.strictEqual(T.labels([{ x: 10, y: 20, w: 20, h: 40 }], 100, 100), '0 0.200000 0.400000 0.200000 0.400000\n');
+  const buf = Buffer.concat(T.dataset([{ id: 'a', jpeg: 'data:image/jpeg;base64,/9j/', label: '0 0 0 1 1' }]).map(p => Buffer.from(p)));
+  assert.strictEqual(buf.readUInt32LE(0), 0x04034b50);
+  assert.strictEqual(buf.readUInt16LE(buf.length - 12), 3);
 });
