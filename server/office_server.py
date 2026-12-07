@@ -1,6 +1,6 @@
 """Office scan server: serves the app on the local network and finds product boxes with Grounding DINO on this PC.
 Photos are processed in memory only: never saved, never sent to the internet."""
-import io, ipaddress, json, os, socket, sys, threading
+import hmac, io, ipaddress, json, os, secrets, socket, sys, threading, time
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
 os.environ.setdefault("HF_HUB_OFFLINE", "1")
@@ -15,6 +15,34 @@ PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8780
 MODEL = "IDEA-Research/grounding-dino-tiny"
 THRESHOLD = 0.33  # chosen on only three photos; re-check as more real photos are tried
 LOCK = threading.Lock()
+WAITING = threading.BoundedSemaphore(4)  # more scans than this at once are turned away
+# The PIN lives outside the app folder, so it is never served or committed to the public repository.
+PIN_FILE = os.path.join(os.path.dirname(APP), "office-pin.txt")
+if not os.path.exists(PIN_FILE):
+    with open(PIN_FILE, "w") as f:
+        f.write(f"{secrets.randbelow(1_000_000):06d}")
+with open(PIN_FILE) as f:
+    PIN = f.read().strip()
+if len(PIN) < 6:
+    sys.exit(f"PIN kam se kam 6 ank ka hona chahiye: {PIN_FILE}")
+MAX_WRONG, WINDOW = 10, 600  # 10 wrong PINs in 10 minutes pauses PIN checking
+wrong, wrong_lock = [], threading.Lock()
+
+
+def check_pin(given):
+    """200 = correct, 401 = missing or wrong, 429 = too many wrong tries."""
+    with wrong_lock:
+        now = time.time()
+        wrong[:] = [t for t in wrong if now - t < WINDOW]
+        if len(wrong) >= MAX_WRONG:
+            return 429
+        if given and hmac.compare_digest(given.encode(), PIN.encode()):
+            return 200
+        if given:
+            wrong.append(now)
+        return 401
+
+SERVED = {".", "index.html", "manifest.json", "service-worker.js", "THIRD_PARTY_LICENSES.md", "css", "js", "assets", "vendor", "models", "templates"}
 
 print("Model load ho raha hai...", flush=True)
 processor = AutoProcessor.from_pretrained(MODEL)
@@ -43,6 +71,8 @@ def detect(jpeg):
 
 
 class Handler(SimpleHTTPRequestHandler):
+    timeout = 60
+
     def __init__(self, *a, **k):
         super().__init__(*a, directory=APP, **k)
 
@@ -60,10 +90,10 @@ class Handler(SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def send_head(self):  # serve app files only: no hidden files, no folder listings, no server code
+    def send_head(self):  # serve the app files only: no hidden files, no folder listings, nothing else
         path = self.translate_path(self.path)
         parts = os.path.relpath(path, APP).split(os.sep)
-        if any(p.startswith(".") and p != "." for p in parts) or parts[0] in ("server", "tests", "training"):
+        if any(p.startswith(".") and p != "." for p in parts) or parts[0] not in SERVED:
             self.send_error(404)
             return None
         return super().send_head()
@@ -89,10 +119,19 @@ class Handler(SimpleHTTPRequestHandler):
         # image/jpeg forces a CORS preflight, which is never granted: other websites cannot call this
         if self.path != "/detect" or self.headers.get("Content-Type") != "image/jpeg" or not 0 < size <= 15_000_000:
             return self.reply({"error": "bad request"}, 400)
+        body = self.rfile.read(size)
+        code = check_pin(self.headers.get("X-Pin", ""))
+        if code != 200:
+            return self.reply({"error": "PIN galat hai" if code == 401 else "Bahut baar galat PIN. 10 minute baad try karein"}, code)
+        if not WAITING.acquire(blocking=False):
+            return self.reply({"error": "Computer busy hai, thodi der baad try karein"}, 503)
         try:
-            self.reply(detect(self.rfile.read(size)))
+            self.reply(detect(body))
         except Exception as e:
-            self.reply({"error": str(e)[:200]}, 500)
+            print("scan error:", e, flush=True)
+            self.reply({"error": "Photo scan nahi ho payi"}, 500)
+        finally:
+            WAITING.release()
 
 
 def lan_ip():
@@ -106,6 +145,7 @@ def lan_ip():
         s.close()
 
 
+ThreadingHTTPServer.allow_reuse_address = False  # on Windows reuse would let two servers share the port
 server = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
-print(f"\nTAIYAR. Phone (same Wi-Fi) par kholein:  http://{lan_ip()}:{PORT}\nIs window ko band mat karein.\n", flush=True)
+print(f"\nTAIYAR. Phone (same Wi-Fi) par kholein:  http://{lan_ip()}:{PORT}\nScan PIN: {PIN}   (file: office-pin.txt)  Is window ko band mat karein.\n", flush=True)
 server.serve_forever()

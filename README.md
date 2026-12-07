@@ -68,4 +68,4 @@ Licences: `THIRD_PARTY_LICENSES.md`. Tests: `node --test tests/` and `tests/TEST
 - For MRP scans, place every box with its MRP side facing the camera.
 
 ## Office computer AI (automatic counting)
-Run `server/START-OFFICE-SCAN.bat` on the office PC (needs the Python environment in `../yolo-test` with torch, transformers and the cached `IDEA-Research/grounding-dino-tiny` model, Apache-2.0). Open the printed address on a phone on the same Wi-Fi. Photos go only to that PC and are not saved there. Tested on three photos only: not an accuracy figure.
+Run `server/START-OFFICE-SCAN.bat` on the office PC (needs the Python environment in `../yolo-test` with torch, transformers and the cached `IDEA-Research/grounding-dino-tiny` model, Apache-2.0). Open the printed address on a phone on the same Wi-Fi. Photos go only to that PC and are not saved there. Scanning needs the PIN shown in the server window (kept in `../office-pin.txt`, outside this repository); 10 wrong tries pause it for 10 minutes. `tailscale funnel --bg 8780` makes the link public, `tailscale funnel --https=443 off` stops it. Tested on three photos only: not an accuracy figure.

@@ -132,8 +132,15 @@
     var k = Math.min(1, 1600 / Math.max(canvas.width, canvas.height)), c = document.createElement('canvas');
     c.width = Math.round(canvas.width * k); c.height = Math.round(canvas.height * k); c.getContext('2d').drawImage(canvas, 0, 0, c.width, c.height);
     var blob = await new Promise(function (res) { c.toBlob(res, 'image/jpeg', 0.9); });
-    var r = await fetch('detect', { method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body: blob, signal: AbortSignal.timeout ? AbortSignal.timeout(120000) : undefined });
-    var j = await r.json(); if (!r.ok) throw new Error(j.error || 'HTTP ' + r.status);
+    var r, j;
+    for (;;) {
+      r = await fetch('detect', { method: 'POST', headers: { 'Content-Type': 'image/jpeg', 'X-Pin': S.settings.officePin || '' }, body: blob, signal: AbortSignal.timeout ? AbortSignal.timeout(120000) : undefined });
+      j = await r.json(); if (r.status !== 401) break;
+      var v = await ask(S.settings.officePin ? 'PIN galat hai, dobara daalein' : 'Scan PIN daalein', [{ id: 'p', label: 'PIN', type: 'password' }], 'OK');
+      if (!v || !v.p.trim()) throw new Error('PIN nahi daala');
+      S.settings.officePin = v.p.trim(); saveSettings();
+    }
+    if (!r.ok) throw new Error(j.error || 'HTTP ' + r.status);
     return j.boxes.map(function (b) { return { x: b.x * canvas.width, y: b.y * canvas.height, w: b.w * canvas.width, h: b.h * canvas.height, conf: b.conf }; });
   }
 
